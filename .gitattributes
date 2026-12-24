@@ -1,2 +1,5 @@
+# Git stores text files with LF, whatever line endings a checkout uses.
+* text=auto
+
 # Shell scripts run on Linux hosts, so keep LF endings on every checkout.
 *.sh text eol=lf
