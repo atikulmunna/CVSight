@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import hashlib
-from typing import Any
+from collections.abc import Iterator
+from tempfile import TemporaryFile
+from typing import IO, Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Response, status
+from fastapi import APIRouter, Depends, Response, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy.exc import SQLAlchemyError
 
 from shelfsight_api.api_errors import api_error
@@ -19,17 +22,25 @@ from shelfsight_api.export_service import (
     ExportVersionNotFrozenError,
     build_dataset_export,
     build_detection_export,
-    build_recognition_export,
+    write_recognition_export,
 )
 from shelfsight_api.export_split import SplitRatioError, parse_split_ratios
 
 router = APIRouter(prefix="/api")
+DOWNLOAD_CHUNK_BYTES = 1024 * 1024
+
+
+def temporary_archive() -> Iterator[IO[bytes]]:
+    """A file that is deleted once the request ends, also when the download is cancelled."""
+    with TemporaryFile() as archive:
+        yield archive
 
 
 @router.get("/dataset-versions/{dataset_version_id}/exports/{export_type}")
 def export_dataset_version(
     dataset_version_id: UUID,
     export_type: ExportType,
+    archive: Annotated[IO[bytes], Depends(temporary_archive)],
     classes: ClassMode = "product",
     split: str = "70,20,10",
 ) -> Response:
@@ -40,19 +51,34 @@ def export_dataset_version(
         file_name = f"shelfsight-{dataset_version_id}-{export_type}.zip"
         with get_engine().begin() as connection:
             if export_type == "detection":
-                archive = build_detection_export(connection, get_media_root(), dataset_version_id)
+                archive.write(
+                    build_detection_export(connection, get_media_root(), dataset_version_id)
+                )
             elif export_type == "recognition":
-                archive = build_recognition_export(
-                    connection, get_media_root(), dataset_version_id
+                write_recognition_export(
+                    connection, get_media_root(), dataset_version_id, archive
                 )
             else:
                 ratios = parse_split_ratios(split)
-                archive = build_dataset_export(
-                    connection, get_media_root(), dataset_version_id, export_type, classes, ratios
+                archive.write(
+                    build_dataset_export(
+                        connection,
+                        get_media_root(),
+                        dataset_version_id,
+                        export_type,
+                        classes,
+                        ratios,
+                    )
                 )
                 options = {"classes": classes, "split": ratios.as_dict()}
                 file_name = f"shelfsight-{dataset_version_id}-{export_type}-{classes}.zip"
-            archive_sha256 = hashlib.sha256(archive).hexdigest()
+            archive.seek(0)
+            digest = hashlib.sha256()
+            for chunk in _read_chunks(archive):
+                digest.update(chunk)
+            archive_sha256 = digest.hexdigest()
+            archive_size = archive.tell()
+            archive.seek(0)
             register_snapshot_artifact(
                 connection,
                 dataset_version_id,
@@ -61,14 +87,22 @@ def export_dataset_version(
                 content_sha256=archive_sha256,
                 metadata={"export_type": export_type, **options},
             )
-        return Response(
-            archive,
+        return StreamingResponse(
+            _read_chunks(archive),
             media_type="application/zip",
-            headers={"Content-Disposition": f'attachment; filename="{file_name}"'},
+            headers={
+                "Content-Disposition": f'attachment; filename="{file_name}"',
+                "Content-Length": str(archive_size),
+            },
         )
     except Exception as error:
         _raise_export_error(error)
         raise
+
+
+def _read_chunks(archive: IO[bytes]) -> Iterator[bytes]:
+    while chunk := archive.read(DOWNLOAD_CHUNK_BYTES):
+        yield chunk
 
 
 def _raise_export_error(error: Exception) -> None:
