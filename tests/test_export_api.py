@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from io import BytesIO
 from pathlib import Path
 from typing import Any, cast
@@ -21,15 +23,17 @@ from shelfsight_api.export_service import (
     ExportMediaError,
     ExportVersionNotFrozenError,
     InvalidExportArchiveError,
+    SnapshotData,
     _unique_sku_names,
     build_dataset_export,
     build_detection_export,
-    build_recognition_export,
     read_detection_export,
     read_recognition_export,
     validate_export_archive,
+    write_recognition_export,
 )
 from shelfsight_api.export_split import SplitRatios
+from shelfsight_api.media import open_canonical_image
 from shelfsight_api.models import (
     dataset_review_signoffs,
     dataset_version_images,
@@ -198,7 +202,7 @@ def test_exports_are_deterministic_and_importable(
             export_target.media_root,
             export_target.version_id,
         )
-        first_recognition = build_recognition_export(
+        first_recognition = _recognition_archive(
             connection,
             export_target.media_root,
             export_target.version_id,
@@ -212,7 +216,7 @@ def test_exports_are_deterministic_and_importable(
         )
 
     with database_engine.connect() as connection:
-        second_recognition = build_recognition_export(
+        second_recognition = _recognition_archive(
             connection,
             export_target.media_root,
             export_target.version_id,
@@ -508,7 +512,7 @@ def test_exports_skip_photos_left_out_at_signoff(
         )
     with database_engine.connect() as connection:
         detection = build_detection_export(connection, target.media_root, version_id)
-        recognition = build_recognition_export(connection, target.media_root, version_id)
+        recognition = _recognition_archive(connection, target.media_root, version_id)
         yolo = _dataset_export(connection, target, "yolo", "product")
 
     # Without a recorded choice nothing is skipped, so earlier releases stay the same.
@@ -725,6 +729,85 @@ def test_interrupted_export_does_not_register_an_artifact(
     assert after == before
 
 
+def test_recognition_export_opens_one_photo_at_a_time(
+    database_connection: Connection,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    colors = [(200, 0, 0), (0, 200, 0), (0, 0, 200)]
+    snapshot = _interleaved_snapshot(tmp_path, colors)
+    monkeypatch.setattr(
+        "shelfsight_api.export_service.load_snapshot", lambda *_args: snapshot
+    )
+    open_photos: set[str] = set()
+    most_open = 0
+
+    def tracked_open(media_root: Path, media_key: str, size: tuple[int, int]) -> Image.Image:
+        nonlocal most_open
+        photo = open_canonical_image(media_root, media_key, size)
+        close = photo.close
+
+        def tracked_close() -> None:
+            open_photos.discard(media_key)
+            close()
+
+        monkeypatch.setattr(photo, "close", tracked_close)
+        open_photos.add(media_key)
+        most_open = max(most_open, len(open_photos))
+        return photo
+
+    monkeypatch.setattr("shelfsight_api.export_service.open_canonical_image", tracked_open)
+
+    archive = _recognition_archive(database_connection, tmp_path, snapshot.version_id)
+
+    assert most_open == 1
+    assert open_photos == set()
+    samples = read_recognition_export(archive)
+    assert [sample["annotation_id"] for sample in samples] == [
+        str(row["annotation_id"]) for row in snapshot.annotations
+    ]
+    color_by_photo = {
+        str(image["id"]): color for image, color in zip(snapshot.images, colors, strict=True)
+    }
+    with ZipFile(BytesIO(archive)) as bundle:
+        assert bundle.namelist() == sorted(bundle.namelist())
+        for sample in samples:
+            crop = Image.open(BytesIO(bundle.read(sample["crop_file"])))
+            assert crop.getpixel((0, 0)) == color_by_photo[sample["image_id"]]
+
+
+def test_recognition_download_matches_its_registered_artifact(
+    database_engine: Engine,
+    export_target: ExportTarget,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("shelfsight_api.export_api.get_engine", lambda: database_engine)
+    monkeypatch.setattr(
+        "shelfsight_api.export_api.get_media_root",
+        lambda: export_target.media_root,
+    )
+
+    response = client.get(
+        f"/api/dataset-versions/{export_target.version_id}/exports/recognition"
+    )
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/zip"
+    assert response.headers["content-length"] == str(len(response.content))
+    assert len(read_recognition_export(response.content)) == 5
+    with database_engine.connect() as connection:
+        recorded = connection.execute(
+            select(snapshot_artifacts.c.content_sha256).where(
+                snapshot_artifacts.c.dataset_version_id == export_target.version_id
+            )
+        ).scalar_one()
+        archive = _recognition_archive(
+            connection, export_target.media_root, export_target.version_id
+        )
+    assert recorded == hashlib.sha256(response.content).hexdigest()
+    assert archive == response.content
+
+
 def test_export_service_rejects_an_open_snapshot(
     database_connection: Connection,
 ) -> None:
@@ -739,6 +822,64 @@ def test_export_service_rejects_an_open_snapshot(
 
     with pytest.raises(ExportVersionNotFrozenError, match="snapshotted"):
         build_detection_export(database_connection, Path("unused"), version_id)
+
+
+def _recognition_archive(
+    connection: Connection, media_root: Path, version_id: UUID
+) -> bytes:
+    output = BytesIO()
+    write_recognition_export(connection, media_root, version_id, output)
+    return output.getvalue()
+
+
+def _interleaved_snapshot(
+    media_root: Path, colors: list[tuple[int, int, int]]
+) -> SnapshotData:
+    """One plain photo per color, with boxes that take turns between the photos."""
+    photos = []
+    for number, color in enumerate(colors):
+        Image.new("RGB", (40, 30), color).save(media_root / f"{number}.png")
+        photos.append(
+            {
+                "id": UUID(int=100 + number),
+                "canonical_media_key": f"{number}.png",
+                "content_sha256": "a" * 64,
+                "canonical_width": 40,
+                "canonical_height": 30,
+            }
+        )
+    boxes = [
+        {
+            "annotation_id": UUID(int=number),
+            "annotation_revision": 1,
+            "image_id": photos[number % len(photos)]["id"],
+            "sku_id": None,
+            "class_type": "product",
+            "lifecycle_state": "verified",
+            "review_state": "accepted",
+            "x": 5.0,
+            "y": 5.0,
+            "width": 10.0,
+            "height": 10.0,
+            "source": "human",
+            "provenance": {},
+            "confidence": None,
+            "occluded": False,
+            "truncated": False,
+            "shelf_row": None,
+        }
+        for number in range(2 * len(photos))
+    ]
+    return SnapshotData(
+        dataset_id=UUID(int=1),
+        version_id=UUID(int=2),
+        snapshot_at=datetime(2026, 1, 1, tzinfo=UTC),
+        schema_version="test",
+        content_sha256="b" * 64,
+        images=photos,
+        annotations=boxes,
+        skus={},
+    )
 
 
 def _png_bytes(width: int, height: int) -> bytes:

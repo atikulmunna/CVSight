@@ -137,6 +137,10 @@ Every route returns a deterministic ZIP file with `manifest.json`. The manifest 
 the dataset and version identifiers, snapshot timestamp, artifact schema, export
 policies, counts, and SHA-256 checksum and byte size for every payload file.
 
+The server builds each ZIP in its temporary folder and deletes it when the download ends
+or is cancelled. A recognition export keeps its crops there too while it runs, so allow
+free space for about twice the size of the ZIP.
+
 Photos that a reviewer left out at sign-off, and their boxes, are in no export and not
 in a model evaluation of that release. `manifest.json` then counts them as
 `left_out_images`. Releases signed before photos could be left out, and versions frozen

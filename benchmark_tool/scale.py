@@ -14,6 +14,7 @@ import tracemalloc
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from io import BytesIO
 from pathlib import Path
 from time import perf_counter
 from typing import Any
@@ -41,8 +42,8 @@ from shelfsight_api.database import get_engine
 from shelfsight_api.export_service import (
     ExportVersionNotFrozenError,
     build_detection_export,
-    build_recognition_export,
     validate_export_archive,
+    write_recognition_export,
 )
 from shelfsight_api.job_service import claim_next_job, complete_job
 from shelfsight_api.models import jobs
@@ -416,11 +417,14 @@ def _measure_exports(
 
     def recognition() -> int:
         with engine.connect() as connection:
-            archive = build_recognition_export(
+            output = BytesIO()
+            write_recognition_export(
                 connection,
                 media_root,
                 fixture.export_dataset_version_id,
+                output,
             )
+        archive = output.getvalue()
         validate_export_archive(archive, "recognition")
         return len(archive)
 

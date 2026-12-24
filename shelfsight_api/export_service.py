@@ -4,12 +4,14 @@ import hashlib
 import json
 import math
 from collections import Counter, defaultdict
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime
-from io import BytesIO
+from io import SEEK_END, BytesIO
 from pathlib import Path, PurePosixPath
-from typing import Any, Literal
+from tempfile import TemporaryFile
+from typing import IO, Any, Literal
 from uuid import UUID
 from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile, ZipInfo
 
@@ -280,84 +282,83 @@ def _split_candidate(image: Mapping[str, Any]) -> SplitCandidate:
     return SplitCandidate(str(image["id"]), recorded, boundaries)
 
 
-def build_recognition_export(
+def write_recognition_export(
     connection: Connection,
     media_root: Path,
     dataset_version_id: UUID,
-) -> bytes:
+    output: IO[bytes],
+) -> None:
+    """Write the archive to an open file, because a release's crops can outgrow memory."""
     snapshot = load_snapshot(connection, dataset_version_id)
-    entries: dict[str, bytes] = {}
-    samples: list[dict[str, Any]] = []
     product_rows = [
         row
         for row in snapshot.annotations
         if is_training_annotation(row) and row["class_type"] == "product"
     ]
-    image_by_id = {
-        UUID(str(image["id"])): image
-        for image in snapshot.images
-    }
-    open_images: dict[UUID, Image.Image] = {}
-    try:
-        for row in product_rows:
-            image_id = UUID(str(row["image_id"]))
-            source_image = open_images.get(image_id)
-            if source_image is None:
-                source_image = _open_canonical_image(
-                    media_root,
-                    image_by_id[image_id],
-                )
-                open_images[image_id] = source_image
-            crop_bytes, pixel_box = _crop_png(source_image, row)
-            crop_path = (
-                f"crops/{row['annotation_id']}-r{row['annotation_revision']}.png"
-            )
-            entries[crop_path] = crop_bytes
-            samples.append(
-                _recognition_sample(
-                    row,
-                    image_by_id[image_id],
-                    snapshot.skus,
-                    crop_path,
-                    crop_bytes,
-                    pixel_box,
-                )
-            )
-    finally:
-        for source_image in open_images.values():
-            source_image.close()
+    with TemporaryFile() as storage:
+        entries = _StoredEntries(storage)
+        samples = _add_crops(entries, media_root, snapshot, product_rows)
+        entries["samples.jsonl"] = b"".join(_json_bytes(sample) for sample in samples)
+        status_counts: dict[str, int] = {}
+        for sample in samples:
+            label_status = str(sample["label"]["status"])
+            status_counts[label_status] = status_counts.get(label_status, 0) + 1
+        entries["manifest.json"] = _manifest_bytes(
+            snapshot,
+            "recognition",
+            RECOGNITION_SCHEMA,
+            entries,
+            {
+                "samples": len(samples),
+                "trainable_samples": sum(bool(sample["trainable"]) for sample in samples),
+                "label_statuses": status_counts,
+                "excluded_non_product_or_unreviewed": (
+                    len(snapshot.annotations) - len(product_rows)
+                ),
+            },
+            {
+                "annotation_filter": (
+                    "class_type=product, lifecycle_state=verified, "
+                    "and review_state=accepted"
+                ),
+                "crop_rounding": "floor left/top and ceil exclusive right/bottom",
+                "unknown": "included with trainable=false",
+                "deprecated": "included with trainable=false",
+                "merged": "included with training_sku_id resolved to final target",
+                "unassigned": "included with trainable=false",
+            },
+        )
+        _write_zip(entries, output)
 
-    entries["samples.jsonl"] = b"".join(_json_bytes(sample) for sample in samples)
-    status_counts: dict[str, int] = {}
-    for sample in samples:
-        label_status = str(sample["label"]["status"])
-        status_counts[label_status] = status_counts.get(label_status, 0) + 1
-    entries["manifest.json"] = _manifest_bytes(
-        snapshot,
-        "recognition",
-        RECOGNITION_SCHEMA,
-        entries,
-        {
-            "samples": len(samples),
-            "trainable_samples": sum(bool(sample["trainable"]) for sample in samples),
-            "label_statuses": status_counts,
-            "excluded_non_product_or_unreviewed": (
-                len(snapshot.annotations) - len(product_rows)
-            ),
-        },
-        {
-            "annotation_filter": (
-                "class_type=product, lifecycle_state=verified, "
-                "and review_state=accepted"
-            ),
-            "crop_rounding": "floor left/top and ceil exclusive right/bottom",
-            "unknown": "included with trainable=false",
-            "deprecated": "included with trainable=false",
-            "merged": "included with training_sku_id resolved to final target",
-            "unassigned": "included with trainable=false",
-        },
-    )
-    return _zip_bytes(entries)
+
+def _add_crops(
+    entries: _StoredEntries,
+    media_root: Path,
+    snapshot: SnapshotData,
+    product_rows: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    rows_by_image: dict[UUID, list[dict[str, Any]]] = defaultdict(list)
+    for row in product_rows:
+        rows_by_image[row["image_id"]].append(row)
+    samples: list[dict[str, Any]] = []
+    for image in snapshot.images:
+        rows = rows_by_image[image["id"]]
+        if not rows:
+            continue
+        # A decoded photo takes tens of megabytes, so only one is open at a time.
+        with closing(_open_canonical_image(media_root, image)) as source_image:
+            for row in rows:
+                crop_bytes, pixel_box = _crop_png(source_image, row)
+                crop_path = f"crops/{row['annotation_id']}-r{row['annotation_revision']}.png"
+                entries[crop_path] = crop_bytes
+                samples.append(
+                    _recognition_sample(
+                        row, image, snapshot.skus, crop_path, crop_bytes, pixel_box
+                    )
+                )
+    # The snapshot's order, so the archive does not depend on how photos were visited.
+    samples.sort(key=lambda sample: sample["annotation_id"])
+    return samples
 
 
 def validate_export_archive(
@@ -702,7 +703,7 @@ def _manifest_bytes(
             "sha256": _sha256(content),
             "size": len(content),
         }
-        for path, content in sorted(entries.items())
+        for path, content in _sorted_entries(entries)
     ]
     return _json_bytes(
         {
@@ -728,15 +729,48 @@ def _manifest_bytes(
     )
 
 
+class _StoredEntries(Mapping[str, bytes]):
+    """Archive files by path, with their content kept in a file instead of in memory."""
+
+    def __init__(self, storage: IO[bytes]) -> None:
+        self._storage = storage
+        self._spans: dict[str, tuple[int, int]] = {}
+
+    def __setitem__(self, path: str, content: bytes) -> None:
+        self._spans[path] = (self._storage.seek(0, SEEK_END), len(content))
+        self._storage.write(content)
+
+    def __getitem__(self, path: str) -> bytes:
+        start, size = self._spans[path]
+        self._storage.seek(start)
+        return self._storage.read(size)
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._spans)
+
+    def __len__(self) -> int:
+        return len(self._spans)
+
+
+def _sorted_entries(entries: Mapping[str, bytes]) -> Iterator[tuple[str, bytes]]:
+    """One file at a time, so stored entries are never all in memory."""
+    for path in sorted(entries):
+        yield path, entries[path]
+
+
 def _zip_bytes(entries: Mapping[str, bytes]) -> bytes:
     output = BytesIO()
+    _write_zip(entries, output)
+    return output.getvalue()
+
+
+def _write_zip(entries: Mapping[str, bytes], output: IO[bytes]) -> None:
     with ZipFile(output, "w", compression=ZIP_DEFLATED, compresslevel=9) as bundle:
-        for path, content in sorted(entries.items()):
+        for path, content in _sorted_entries(entries):
             info = ZipInfo(path, ZIP_TIMESTAMP)
             info.compress_type = ZIP_DEFLATED
             info.external_attr = 0o100644 << 16
             bundle.writestr(info, content, compresslevel=9)
-    return output.getvalue()
 
 
 def _json_bytes(value: Any) -> bytes:
