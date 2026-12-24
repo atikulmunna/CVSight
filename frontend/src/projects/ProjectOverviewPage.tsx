@@ -2,7 +2,11 @@ import { useEffect, useState, type ReactNode } from "react";
 
 import type { AuthSession } from "../auth/api";
 import { counted } from "../counted";
+import { Link } from "../Link";
+import { usePageTitle } from "../usePageTitle";
 import { isMissingProject, loadProject, type ProjectSummary } from "./api";
+import { BackToProjects } from "./BackToProjects";
+import { projectPath } from "./paths";
 import { ProjectBand } from "./ProjectBand";
 import { ProjectsHeader } from "./ProjectsHeader";
 import { loadProjectProgress, type ProjectProgress } from "./progressApi";
@@ -10,30 +14,19 @@ import { loadProjectProgress, type ProjectProgress } from "./progressApi";
 type ProjectOverviewPageProps = {
   projectId: string;
   currentUser: AuthSession;
-  onBack: () => void;
-  onOpenImages: (project: ProjectSummary) => void;
-  onOpenReview: (project: ProjectSummary) => void;
-  onOpenVersions: (project: ProjectSummary) => void;
-  onOpenModels: (project: ProjectSummary) => void;
-  onOpenAnalytics: (project: ProjectSummary) => void;
   onLogout: () => Promise<void>;
 };
 
 export function ProjectOverviewPage({
   projectId,
   currentUser,
-  onBack,
-  onOpenImages,
-  onOpenReview,
-  onOpenVersions,
-  onOpenModels,
-  onOpenAnalytics,
   onLogout,
 }: ProjectOverviewPageProps) {
   const [project, setProject] = useState<ProjectSummary | null>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "missing" | "error">(
     "loading",
   );
+  usePageTitle(project?.name);
   const [progress, setProgress] = useState<ProjectProgress | null>(null);
   const [progressStatus, setProgressStatus] = useState<"loading" | "ready" | "error">(
     "loading",
@@ -94,24 +87,18 @@ export function ProjectOverviewPage({
         <OverviewMessage
           title="Project unavailable"
           detail="The project service could not be reached."
-          action={<button type="button" onClick={onBack}>Back to projects</button>}
+          action={<BackToProjects />}
         />
       ) : status === "missing" || !project ? (
         <OverviewMessage
           title="Project not found"
           detail="This project does not exist or is no longer available."
-          action={<button type="button" onClick={onBack}>Back to projects</button>}
+          action={<BackToProjects />}
         />
       ) : (
         <ProjectOverview
           project={project}
           currentUser={currentUser}
-          onBack={onBack}
-          onOpenImages={onOpenImages}
-          onOpenReview={onOpenReview}
-          onOpenVersions={onOpenVersions}
-          onOpenModels={onOpenModels}
-          onOpenAnalytics={onOpenAnalytics}
           progress={progress}
           progressStatus={progressStatus}
           onRetryProgress={() => {
@@ -127,24 +114,12 @@ export function ProjectOverviewPage({
 function ProjectOverview({
   project,
   currentUser,
-  onBack,
-  onOpenImages,
-  onOpenReview,
-  onOpenVersions,
-  onOpenModels,
-  onOpenAnalytics,
   progress,
   progressStatus,
   onRetryProgress,
 }: {
   project: ProjectSummary;
   currentUser: AuthSession;
-  onBack: () => void;
-  onOpenImages: (project: ProjectSummary) => void;
-  onOpenReview: (project: ProjectSummary) => void;
-  onOpenVersions: (project: ProjectSummary) => void;
-  onOpenModels: (project: ProjectSummary) => void;
-  onOpenAnalytics: (project: ProjectSummary) => void;
   progress: ProjectProgress | null;
   progressStatus: "loading" | "ready" | "error";
   onRetryProgress: () => void;
@@ -168,13 +143,6 @@ function ProjectOverview({
             ? progress.images
             : null
         }
-        onBack={onBack}
-        onOverview={() => undefined}
-        onImages={() => onOpenImages(project)}
-        onReview={() => onOpenReview(project)}
-        onVersions={() => onOpenVersions(project)}
-        onModels={() => onOpenModels(project)}
-        onAnalytics={() => onOpenAnalytics(project)}
       />
 
       {currentUser.role === "owner" &&
@@ -182,8 +150,8 @@ function ProjectOverview({
         progress &&
         progress.images.finished === 0 && (
         <FirstImageChecklist
+          projectId={project.id}
           hasImages={progress.images.total > 0}
-          onOpenImages={() => onOpenImages(project)}
         />
       )}
 
@@ -218,7 +186,7 @@ function ProjectOverview({
                 : `This project has ${counted(project.imageCount, "image")}.`
             }
             state={project.imageCount === 0 ? "Next" : "Complete"}
-            action={<button type="button" onClick={() => onOpenImages(project)}>Open images</button>}
+            action={<Link className="button-link" href={projectPath(project.id, "images")}>Open images</Link>}
           />
           <ProjectAction
             step="02"
@@ -227,7 +195,7 @@ function ProjectOverview({
             state={annotationActionState(project, progress, progressStatus)}
             action={
               project.imageCount > 0 ? (
-                <button type="button" onClick={() => onOpenImages(project)}>Continue annotation</button>
+                <Link className="button-link" href={projectPath(project.id, "images")}>Continue annotation</Link>
               ) : undefined
             }
           />
@@ -238,7 +206,7 @@ function ProjectOverview({
             state={reviewActionState(project, progress, progressStatus, reviewReady)}
             action={
               reviewReady ? (
-                <button type="button" onClick={() => onOpenReview(project)}>Open Review QA</button>
+                <Link className="button-link" href={projectPath(project.id, "review")}>Open Review QA</Link>
               ) : undefined
             }
           />
@@ -249,11 +217,11 @@ function ProjectOverview({
 }
 
 function FirstImageChecklist({
+  projectId,
   hasImages,
-  onOpenImages,
 }: {
+  projectId: string;
   hasImages: boolean;
-  onOpenImages: () => void;
 }) {
   return (
     <section className="first-image-checklist" aria-labelledby="first-image-checklist-title">
@@ -262,9 +230,12 @@ function FirstImageChecklist({
           <h2 id="first-image-checklist-title">First image checklist</h2>
           <p>{hasImages ? "2 of 3 steps complete" : "1 of 3 steps complete"}</p>
         </div>
-        <button className="projects-primary-action" type="button" onClick={onOpenImages}>
+        <Link
+          className="button-link projects-primary-action"
+          href={projectPath(projectId, "images")}
+        >
           {hasImages ? "Open first image" : "Upload first image"}
-        </button>
+        </Link>
       </div>
       <ol>
         <ChecklistStep step={1} title="Project created" detail="Your editable working version is ready." state="complete" />

@@ -45,7 +45,7 @@ describe("ProjectsPage", () => {
         ? progressResponse(VERSION_ID, 10, 4)
         : progressResponse(RELEASE_ID, 0, 0),
     )));
-    const onOpenProject = renderPage();
+    renderPage();
 
     expect(await screen.findByRole("table", { name: "2 projects" })).toBeInTheDocument();
     const row = screen.getByRole("row", { name: /Retail Q3 audit/ });
@@ -62,8 +62,10 @@ describe("ProjectsPage", () => {
       expect.anything(),
     );
 
-    fireEvent.click(within(row).getByRole("button", { name: "Open Retail Q3 audit" }));
-    expect(onOpenProject).toHaveBeenCalledWith(expect.objectContaining({ id: PROJECT_ID }));
+    expect(within(row).getByRole("link", { name: "Open Retail Q3 audit" })).toHaveAttribute(
+      "href",
+      `/projects/${PROJECT_ID}`,
+    );
   });
 
   it("reads progress from the latest release when no working version is open", async () => {
@@ -72,7 +74,7 @@ describe("ProjectsPage", () => {
         ? response(200, progressResponse(RELEASE_ID, 0, 0))
         : response(200, progressResponse(VERSION_ID, 10, 4)),
     ));
-    const onOpenProject = renderPage();
+    renderPage();
 
     const row = await screen.findByRole("row", { name: /Chittagong pilot/ });
     expect(await within(row).findByText("No images yet")).toBeInTheDocument();
@@ -82,10 +84,8 @@ describe("ProjectsPage", () => {
       `/api/dataset-versions/${RELEASE_ID}/progress`,
       expect.anything(),
     );
-    const open = within(row).getByRole("button", { name: "Open Chittagong pilot" });
-    expect(open).toBeDisabled();
-    fireEvent.click(open);
-    expect(onOpenProject).not.toHaveBeenCalled();
+    expect(within(row).getByRole("button", { name: "Open Chittagong pilot" })).toBeDisabled();
+    expect(within(row).queryByRole("link")).not.toBeInTheDocument();
   });
 
   it("shows the list while progress is still loading", async () => {
@@ -94,7 +94,7 @@ describe("ProjectsPage", () => {
 
     const row = await screen.findByRole("row", { name: /Retail Q3 audit/ });
     expect(within(row).getByText("Loading...")).toBeInTheDocument();
-    expect(within(row).getByRole("button", { name: "Open Retail Q3 audit" })).toBeEnabled();
+    expect(within(row).getByRole("link", { name: "Open Retail Q3 audit" })).toBeVisible();
   });
 
   it("says progress is not available when it cannot be loaded", async () => {
@@ -107,7 +107,7 @@ describe("ProjectsPage", () => {
 
     const row = await screen.findByRole("row", { name: /Retail Q3 audit/ });
     expect(await within(row).findByText("Not available")).toBeInTheDocument();
-    expect(within(row).getByRole("button", { name: "Open Retail Q3 audit" })).toBeEnabled();
+    expect(within(row).getByRole("link", { name: "Open Retail Q3 audit" })).toBeVisible();
     expect(
       await within(screen.getByRole("row", { name: /Chittagong pilot/ })).findByText("No images yet"),
     ).toBeInTheDocument();
@@ -139,19 +139,13 @@ describe("ProjectsPage", () => {
 });
 
 function renderPage() {
-  const onOpenProject = vi.fn();
   render(
     <ProjectsPage
       currentUser={{ username: "owner", role: "owner" }}
       creating={false}
-      onCancelCreate={vi.fn()}
-      onCreated={vi.fn()}
-      onNewProject={vi.fn()}
-      onOpenProject={onOpenProject}
       onLogout={vi.fn()}
     />,
   );
-  return onOpenProject;
 }
 
 function stubApi(progress: (versionId: string) => Promise<unknown>) {

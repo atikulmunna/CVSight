@@ -8,7 +8,10 @@ import {
 } from "react";
 
 import type { AuthSession } from "../auth/api";
+import { Link } from "../Link";
+import { usePageTitle } from "../usePageTitle";
 import { isMissingProject, loadProject, type ProjectSummary } from "./api";
+import { BackToProjects } from "./BackToProjects";
 import {
   loadProjectImages,
   ProjectImageApiError,
@@ -17,6 +20,7 @@ import {
   type ProjectImageStatus,
 } from "./imagesApi";
 import { LabeledImportPanel } from "./LabeledImportPanel";
+import { workspacePath } from "./paths";
 import { ProjectBand } from "./ProjectBand";
 import { liveWorkerCount, prelabelUnlabeledImages, type PrelabelSummary } from "./prelabelApi";
 import { ProjectsHeader } from "./ProjectsHeader";
@@ -29,13 +33,6 @@ type PrelabelState =
 type ProjectImagesPageProps = {
   projectId: string;
   currentUser: AuthSession;
-  onBack: () => void;
-  onOpenImage: (project: ProjectSummary, image: ProjectImage) => void;
-  onOpenOverview: () => void;
-  onOpenReview: (project: ProjectSummary) => void;
-  onOpenVersions: (project: ProjectSummary) => void;
-  onOpenModels: (project: ProjectSummary) => void;
-  onOpenAnalytics: (project: ProjectSummary) => void;
   onLogout: () => Promise<void>;
 };
 
@@ -54,16 +51,10 @@ const IMAGE_FILTERS: Array<{ value: ImageFilter; label: string }> = [
 export function ProjectImagesPage({
   projectId,
   currentUser,
-  onBack,
-  onOpenImage,
-  onOpenOverview,
-  onOpenReview,
-  onOpenVersions,
-  onOpenModels,
-  onOpenAnalytics,
   onLogout,
 }: ProjectImagesPageProps) {
   const [project, setProject] = useState<ProjectSummary | null>(null);
+  usePageTitle("Images", project?.name);
   const [projectStatus, setProjectStatus] = useState<PageStatus>("loading");
   const [images, setImages] = useState<ProjectImage[]>([]);
   const [total, setTotal] = useState(0);
@@ -197,7 +188,7 @@ export function ProjectImagesPage({
                 ? "This project does not exist or is no longer available."
                 : "The project service could not be reached."
           }
-          onBack={projectStatus === "loading" ? undefined : onBack}
+          loading={projectStatus === "loading"}
         />
       </div>
     );
@@ -213,13 +204,6 @@ export function ProjectImagesPage({
           project={project}
           currentUser={currentUser}
           active="images"
-          onBack={onBack}
-          onOverview={onOpenOverview}
-          onImages={() => undefined}
-          onReview={() => onOpenReview(project)}
-          onVersions={() => onOpenVersions(project)}
-          onModels={() => onOpenModels(project)}
-          onAnalytics={() => onOpenAnalytics(project)}
         />
 
         <section className="project-images-heading">
@@ -324,14 +308,14 @@ export function ProjectImagesPage({
           <>
             <section className="project-image-grid" aria-label="Project images">
               {images.map((image) => (
-                <button key={image.id} type="button" onClick={() => onOpenImage(project, image)}>
+                <Link key={image.id} href={workspacePath(project.id, image.id, "verify")}>
                   <img src={image.thumbnailUrl} alt="" loading="lazy" />
                   <span className={`project-image-status ${image.status}`}>
                     {imageStatusLabel(image.status)}
                   </span>
                   <strong>{image.originalFilename}</strong>
                   <small>{image.width} × {image.height}</small>
-                </button>
+                </Link>
               ))}
             </section>
             {images.length < total && (
@@ -538,18 +522,18 @@ function formatFileSize(bytes: number): string {
 function ImagesMessage({
   title,
   detail,
-  onBack,
+  loading,
 }: {
   title: string;
   detail: string;
-  onBack?: () => void;
+  loading: boolean;
 }) {
   return (
     <main className="project-images-main">
       <ImageGridMessage
         title={title}
         detail={detail}
-        action={onBack ? <button type="button" onClick={onBack}>Back to projects</button> : undefined}
+        action={loading ? undefined : <BackToProjects />}
       />
     </main>
   );

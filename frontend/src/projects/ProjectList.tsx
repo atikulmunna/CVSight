@@ -1,4 +1,6 @@
+import { Link } from "../Link";
 import { PROJECT_TYPE_LABELS, type ProjectSummary } from "./api";
+import { projectPath } from "./paths";
 import type { ProjectProgress } from "./progressApi";
 
 // Absent while loading; "unavailable" when the request failed.
@@ -9,7 +11,6 @@ type ProjectListProps = {
   totalProjects: number;
   previews: Record<string, string[]>;
   progress: Record<string, ReviewProgress>;
-  onOpen: (project: ProjectSummary) => void;
 };
 
 export function ProjectList({
@@ -17,7 +18,6 @@ export function ProjectList({
   totalProjects,
   previews,
   progress,
-  onOpen,
 }: ProjectListProps) {
   return (
     <table className="project-list">
@@ -41,7 +41,6 @@ export function ProjectList({
             project={project}
             previews={previews[project.id] ?? []}
             progress={progress[project.id]}
-            onOpen={onOpen}
           />
         ))}
       </tbody>
@@ -53,12 +52,10 @@ function ProjectRow({
   project,
   previews,
   progress,
-  onOpen,
 }: {
   project: ProjectSummary;
   previews: string[];
   progress: ReviewProgress | undefined;
-  onOpen: (project: ProjectSummary) => void;
 }) {
   return (
     <tr>
@@ -81,14 +78,17 @@ function ProjectRow({
       <td data-label="Working version">{project.openVersionId ? "Editable" : "None"}</td>
       <td data-label="Created" className="project-list-number">{formatProjectDate(project.createdAt)}</td>
       <td className="project-list-action">
-        <button
-          type="button"
-          aria-label={`Open ${project.name}`}
-          disabled={!project.openVersionId}
-          onClick={() => onOpen(project)}
-        >
-          Open
-        </button>
+        {project.openVersionId ? (
+          <Link
+            className="button-link"
+            aria-label={`Open ${project.name}`}
+            href={projectPath(project.id)}
+          >
+            Open
+          </Link>
+        ) : (
+          <button type="button" aria-label={`Open ${project.name}`} disabled>Open</button>
+        )}
       </td>
     </tr>
   );

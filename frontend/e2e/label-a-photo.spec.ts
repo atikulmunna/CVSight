@@ -30,18 +30,18 @@ test("a wrong password keeps the sign-in page open", async ({ page }) => {
 test("a box drawn on an uploaded photo is still there after a reload", async ({ page }) => {
   await signIn(page, accountPassword());
 
-  await page.getByRole("button", { name: "New project" }).first().click();
+  await page.getByRole("link", { name: "New project" }).first().click();
   await page.getByLabel("Project name").fill(`Browser test ${Date.now()}`);
   await page.getByRole("button", { name: "Create project" }).click();
 
-  await page.getByRole("navigation", { name: "Project" }).getByRole("button", { name: "Images" }).click();
+  await page.getByRole("navigation", { name: "Project" }).getByRole("link", { name: "Images" }).click();
   await page.getByRole("button", { name: "Upload images" }).first().click();
   await page.locator('input[type="file"]').setInputFiles(SHELF_PHOTO);
   await page.getByRole("button", { name: "Upload 1" }).click();
   await expect(page.getByRole("button", { name: "Upload complete" })).toBeVisible();
   await page.getByRole("button", { name: "Close upload panel" }).click();
 
-  await page.getByRole("region", { name: "Project images" }).getByRole("button").first().click();
+  await page.getByRole("region", { name: "Project images" }).getByRole("link").first().click();
   const photo = page.getByLabel("Shelf image");
   await expect(photo).toBeVisible();
 

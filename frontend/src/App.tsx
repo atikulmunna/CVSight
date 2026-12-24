@@ -19,12 +19,17 @@ import { GapReviewNavigator } from "./GapReviewNavigator";
 import { loadGapReviewManifest, type GapReviewManifest } from "./gapReview";
 import { ImageReviewBar } from "./ImageReviewBar";
 import { loadImageReviewed, markImageReviewed } from "./imageReview";
+import { Link } from "./Link";
+import { navigate } from "./navigation";
 import { PhotoPlaceholder } from "./PhotoPlaceholder";
 import { loadImageNeighbors, type ImageNeighbors } from "./projects/imagesApi";
+import { projectPath, PROJECTS_PATH, workspacePath } from "./projects/paths";
 import { ReviewWorkspace } from "./review/ReviewWorkspace";
 import type { SaveStatus } from "./canvas/useAnnotationAutosave";
-import { workspacesForRole, type Workspace } from "./workspace";
+import { usePageTitle } from "./usePageTitle";
+import { WORKSPACE_LABELS, workspacesForRole, type Workspace } from "./workspace";
 import { WorkspaceProgress } from "./WorkspaceProgress";
+import { WorkspaceTabs } from "./WorkspaceTabs";
 
 type ApiStatus = "checking" | "online" | "unavailable";
 
@@ -74,10 +79,7 @@ type AppProps = {
   imageId?: string | null;
   initialWorkspace?: Workspace;
   projectLabel?: string;
-  onExitWorkspace?: () => void;
-  onWorkspaceChange?: (workspace: Workspace) => void;
   datasetId?: string;
-  onOpenImage?: (imageId: string) => void;
 };
 
 export default function App({
@@ -87,10 +89,7 @@ export default function App({
   imageId: routedImageId,
   initialWorkspace,
   projectLabel,
-  onExitWorkspace,
-  onWorkspaceChange,
   datasetId,
-  onOpenImage,
 }: AppProps) {
   const [apiStatus, setApiStatus] = useState<ApiStatus>("checking");
   const samStatus = useSamStatus();
@@ -135,6 +134,11 @@ export default function App({
       : datasetVersionId && allowedWorkspaces.includes("review")
       ? "review"
       : allowedWorkspaces[0]!,
+  );
+  usePageTitle(
+    editsPhoto(workspace) || workspace === "propagate" ? fixture?.name : null,
+    WORKSPACE_LABELS[workspace],
+    projectLabel,
   );
 
   useEffect(() => {
@@ -248,16 +252,26 @@ export default function App({
     return saved;
   }
 
+  function saveNow() {
+    void flushRef.current?.();
+  }
+
   async function leavePhoto(leave: () => void) {
     if (!flushRef.current || (await saveEdits())) {
       leave();
     }
   }
 
+  function leaveTo(path: string) {
+    void leavePhoto(() => navigate(path));
+  }
+
   async function changeWorkspace(nextWorkspace: Workspace) {
     const open = () => {
       setWorkspace(nextWorkspace);
-      onWorkspaceChange?.(nextWorkspace);
+      if (datasetId) {
+        navigate(workspacePath(datasetId, routedImageId ?? null, nextWorkspace));
+      }
     };
     if (!editsPhoto(workspace) || !editsPhoto(nextWorkspace)) {
       await leavePhoto(open);
@@ -329,9 +343,8 @@ export default function App({
     fixture.images.some((image) => image.id === reviewImageId);
 
   // Photo navigation follows the project's image grid; it needs the project route.
-  const canNavigate = Boolean(onOpenImage);
   useEffect(() => {
-    if (!routedImageId || !datasetId || !datasetVersionId || !canNavigate) {
+    if (!routedImageId || !datasetId || !datasetVersionId) {
       return;
     }
     const controller = new AbortController();
@@ -346,11 +359,12 @@ export default function App({
         setReviewError("Photo navigation is unavailable for this image.");
       });
     return () => controller.abort();
-  }, [canNavigate, datasetId, datasetVersionId, routedImageId]);
+  }, [datasetId, datasetVersionId, routedImageId]);
 
-  function openNeighbor(imageId: string) {
-    void leavePhoto(() => onOpenImage?.(imageId));
+  function neighborPath(imageId: string | null | undefined): string | null {
+    return datasetId && imageId ? workspacePath(datasetId, imageId, workspace) : null;
   }
+  const nextPath = neighborPath(neighbors?.nextId);
 
   async function markCurrentImageReviewed(thenNext = false) {
     if (!reviewImageId || !(await saveEdits())) {
@@ -361,8 +375,8 @@ export default function App({
       await markImageReviewed(reviewImageId);
       setImageReviewed(true);
       setReviewError(null);
-      if (thenNext && neighbors?.nextId) {
-        onOpenImage?.(neighbors.nextId);
+      if (thenNext && nextPath) {
+        navigate(nextPath);
       }
     } catch (error) {
       setReviewError(
@@ -386,81 +400,59 @@ export default function App({
     [liveAnnotations],
   );
 
+  // A photo leads back to the images it was chosen from.
+  const projectHome =
+    datasetId && projectPath(datasetId, routedImageId ? "images" : "overview");
+
   return (
     <div className="app-shell">
       <header className="topbar">
         <div className="brand-block">
-          <a className="brand-lockup" href="/projects" aria-label="CVSight projects">
+          <Link
+            className="brand-lockup"
+            href={PROJECTS_PATH}
+            aria-label="CVSight projects"
+            onFollow={() => leaveTo(PROJECTS_PATH)}
+          >
             <img className="brand-mark" src="/cvsight-mark.svg" alt="" />
             <span className="brand">
               CV<span>Sight</span>
             </span>
-          </a>
-          {onExitWorkspace ? (
-            <button
-              className="project-path project-path-button"
-              type="button"
-              onClick={() => void leavePhoto(onExitWorkspace)}
+          </Link>
+          {projectHome ? (
+            <Link
+              className="project-path project-path-link"
+              href={projectHome}
+              onFollow={() => leaveTo(projectHome)}
             >
               {projectLabel ?? "Project"}
               {routedImageId ? photoPath(fixture) : ""}
-            </button>
+            </Link>
           ) : (
             <span className="project-path">
               {`retail-q3-audit${photoPath(fixture)}`}
             </span>
           )}
         </div>
-        <nav className="mode-tabs" aria-label="Workspace">
+        {/* A new browser tab may show this photo too, so it has to find the edits saved. */}
+        <nav
+          className="mode-tabs"
+          aria-label="Workspace"
+          onClickCapture={saveNow}
+          onAuxClickCapture={saveNow}
+        >
           {gapReview ? (
             <button type="button" className="is-active">
               {gapReview.reviewMode === "blind-truth" ? "Label gaps" : "Review gaps"}
             </button>
           ) : (
-            <>
-          {allowedWorkspaces.includes("verify") && <button
-            type="button"
-            className={workspace === "verify" ? "is-active" : ""}
-            onClick={() => void changeWorkspace("verify")}
-          >
-            Verify boxes
-          </button>}
-          {allowedWorkspaces.includes("assign") && <button
-            type="button"
-            className={workspace === "assign" ? "is-active" : ""}
-            onClick={() => void changeWorkspace("assign")}
-          >
-            Assign SKUs
-          </button>}
-          {allowedWorkspaces.includes("propagate") && <button
-            type="button"
-            className={workspace === "propagate" ? "is-active" : ""}
-            onClick={() => void changeWorkspace("propagate")}
-          >
-            Propagate
-          </button>}
-          {allowedWorkspaces.includes("review") && <button
-            type="button"
-            className={workspace === "review" ? "is-active" : ""}
-            onClick={() => void changeWorkspace("review")}
-          >
-            Review QA
-          </button>}
-          {allowedWorkspaces.includes("catalog") && <button
-            type="button"
-            className={workspace === "catalog" ? "is-active" : ""}
-            onClick={() => void changeWorkspace("catalog")}
-          >
-            SKU catalog
-          </button>}
-          {allowedWorkspaces.includes("analytics") && <button
-            type="button"
-            className={workspace === "analytics" ? "is-active" : ""}
-            onClick={() => void changeWorkspace("analytics")}
-          >
-            Analytics
-          </button>}
-            </>
+            <WorkspaceTabs
+              workspaces={allowedWorkspaces}
+              active={workspace}
+              datasetId={datasetId}
+              imageId={routedImageId ?? null}
+              onChange={(next) => void changeWorkspace(next)}
+            />
           )}
         </nav>
         <div className="topbar-status">
@@ -472,6 +464,10 @@ export default function App({
           )}
           {fixtureError && fixture && (
             <span className="fixture-error">Image workspace unavailable</span>
+          )}
+          {/* A photo opened outside a project has no bar above it to say this. */}
+          {!reviewImageId && workspace !== "review" && reviewError && (
+            <span className="fixture-error" role="alert">{reviewError}</span>
           )}
           <span className={`api-status ${apiStatus}`}>API {apiStatus}</span>
           {samStatus && (
@@ -511,10 +507,9 @@ export default function App({
           saveStatus={saveStatus}
           error={reviewError}
           place={neighbors}
-          onPrevious={
-            neighbors?.previousId ? () => openNeighbor(neighbors.previousId!) : undefined
-          }
-          onNext={neighbors?.nextId ? () => openNeighbor(neighbors.nextId!) : undefined}
+          previousPath={neighborPath(neighbors?.previousId)}
+          nextPath={nextPath}
+          onOpen={leaveTo}
           onMarkReviewed={() => void markCurrentImageReviewed(true)}
         />
       )}
@@ -524,7 +519,7 @@ export default function App({
           mode={workspace}
           purpose={gapReview ? "gap-review" : "annotation"}
           onAnnotationsChange={handleAnnotationsChange}
-          onSaveStateChange={reviewImageId ? handleSaveStateChange : undefined}
+          onSaveStateChange={fixture === DEMO_FIXTURE ? undefined : handleSaveStateChange}
           measuring={measuring}
           key={`${fixture.images.map((image) => image.id).join(",")}:${workspace}`}
         />

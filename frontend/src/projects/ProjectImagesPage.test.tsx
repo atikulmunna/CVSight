@@ -372,7 +372,7 @@ describe("ProjectImagesPage", () => {
         onLogout={vi.fn()}
       />,
     );
-    fireEvent.click(await screen.findByRole("button", { name: /shelf-unlabeled.jpg/ }));
+    fireEvent.click(await screen.findByRole("link", { name: /shelf-unlabeled.jpg/ }));
 
     await waitFor(() => expect(window.location.pathname).toBe(
       `/projects/${PROJECT_ID}/annotate/${IMAGE_ID}`,
@@ -381,7 +381,7 @@ describe("ProjectImagesPage", () => {
     expect(await screen.findByLabelText("Shelf annotation canvas")).toBeInTheDocument();
     await waitFor(() => expect(screen.getByText("API online")).toBeInTheDocument());
 
-    fireEvent.click(screen.getByRole("button", { name: "Assign SKUs" }));
+    fireEvent.click(screen.getByRole("link", { name: "Assign SKUs" }));
     await waitFor(() => expect(window.location.pathname).toBe(
       `/projects/${PROJECT_ID}/annotate/${IMAGE_ID}/assign`,
     ));

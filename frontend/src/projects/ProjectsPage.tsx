@@ -8,6 +8,9 @@ import {
 } from "react";
 
 import type { AuthSession } from "../auth/api";
+import { Link } from "../Link";
+import { navigate } from "../navigation";
+import { usePageTitle } from "../usePageTitle";
 import {
   createProject,
   loadProjects,
@@ -18,6 +21,7 @@ import {
 } from "./api";
 import { CatalogCsvError, parseCatalogCsv, type CatalogImportSku } from "./catalogCsv";
 import { loadProjectImages } from "./imagesApi";
+import { NEW_PROJECT_PATH, projectPath, PROJECTS_PATH } from "./paths";
 import { ProjectList, type ReviewProgress } from "./ProjectList";
 import { ProjectsHeader } from "./ProjectsHeader";
 import { loadProjectProgress } from "./progressApi";
@@ -33,22 +37,15 @@ const PROJECT_TYPE_CHOICES: Array<[ProjectType, string]> = [
 type ProjectsPageProps = {
   currentUser: AuthSession;
   creating: boolean;
-  onCancelCreate: () => void;
-  onCreated: (projectId: string) => void;
-  onNewProject: () => void;
-  onOpenProject: (project: ProjectSummary) => void;
   onLogout: () => Promise<void>;
 };
 
 export function ProjectsPage({
   currentUser,
   creating,
-  onCancelCreate,
-  onCreated,
-  onNewProject,
-  onOpenProject,
   onLogout,
 }: ProjectsPageProps) {
+  usePageTitle(creating ? "New project" : "Projects");
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
@@ -129,10 +126,7 @@ export function ProjectsPage({
 
       <main className="projects-main">
         {creating ? (
-          <CreateProjectForm
-            onCancel={onCancelCreate}
-            onCreated={onCreated}
-          />
+          <CreateProjectForm />
         ) : (
           <>
             <header className="projects-heading">
@@ -150,9 +144,9 @@ export function ProjectsPage({
                 />
               </label>
               {currentUser.role === "owner" && (
-                <button className="projects-primary-action" type="button" onClick={onNewProject}>
+                <Link className="button-link projects-primary-action" href={NEW_PROJECT_PATH}>
                   <span aria-hidden="true">+</span> New project
-                </button>
+                </Link>
               )}
             </header>
 
@@ -168,7 +162,7 @@ export function ProjectsPage({
               <ProjectMessage
                 title="Create your first project"
                 detail="Projects keep shelf images, annotation versions, and review work together."
-                action={currentUser.role === "owner" ? <button type="button" onClick={onNewProject}>New project</button> : undefined}
+                action={currentUser.role === "owner" ? <Link className="button-link" href={NEW_PROJECT_PATH}>New project</Link> : undefined}
               />
             ) : visibleProjects.length === 0 ? (
               <ProjectMessage title="No matching projects" detail="Try a different project name or description." />
@@ -178,7 +172,6 @@ export function ProjectsPage({
                 totalProjects={projects.length}
                 previews={previews}
                 progress={progress}
-                onOpen={onOpenProject}
               />
             )}
           </>
@@ -188,13 +181,7 @@ export function ProjectsPage({
   );
 }
 
-function CreateProjectForm({
-  onCancel,
-  onCreated,
-}: {
-  onCancel: () => void;
-  onCreated: (projectId: string) => void;
-}) {
+function CreateProjectForm() {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [projectType, setProjectType] = useState<ProjectType>("object_detection");
@@ -253,7 +240,7 @@ function CreateProjectForm({
       setSaving(true);
       setError(null);
       const project = await createProject({ name, description, projectType, catalog });
-      onCreated(project.id);
+      navigate(projectPath(project.id));
     } catch (caught) {
       setError(projectCreateError(caught));
     } finally {
@@ -263,7 +250,7 @@ function CreateProjectForm({
 
   return (
     <section className="create-project-layout">
-      <button className="projects-back" type="button" onClick={onCancel}>Projects</button>
+      <Link className="button-link projects-back" href={PROJECTS_PATH}>Projects</Link>
       <div className="create-project-card">
         <h1>Create a project</h1>
         <p>Start with a name. CVSight will create the first editable annotation version automatically.</p>
@@ -333,7 +320,7 @@ function CreateProjectForm({
           </div>
           {error && <div className="create-project-error" role="alert">{error}</div>}
           <div className="create-project-actions">
-            <button type="button" onClick={onCancel}>Cancel</button>
+            <Link className="button-link" href={PROJECTS_PATH}>Cancel</Link>
             <button className="projects-primary-action" type="submit" disabled={saving || readingCatalog}>
               {saving ? "Creating project..." : "Create project"}
             </button>

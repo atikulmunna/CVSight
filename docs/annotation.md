@@ -89,12 +89,13 @@ box again saves it in its new state. **Try again** sends the same change once mo
 **Discard my change** returns the box to its last saved state or removes it if it was never
 saved. A photo cannot be marked reviewed until its refused changes are resolved.
 
-Next, Previous, **Mark reviewed**, the workspace tabs, the project link, and signing out
-wait for the save and keep the photo open with a message when it fails. Review QA does the
-same before it opens another item, refreshes, approves, flags, or signs off. Verify and
-Assign share the open photo, so unsaved edits move between them. Closing or reloading the
-page with unsaved edits asks first. The browser's Back button does not ask, but the draft
-stays on the device and is saved when the photo is opened again.
+Next, Previous, **Mark reviewed**, the workspace tabs, the logo, the project link, and
+signing out wait for the save and keep the photo open with a message when it fails.
+Review QA does the same before it opens another item, refreshes, approves, flags, or
+signs off. Verify and Assign share the open photo, so unsaved edits move between them.
+Closing or reloading the page with unsaved edits asks first. The browser's Back button
+does not ask, but the draft stays on the device and is saved when the photo is opened
+again.
 
 The Assign SKUs workspace shows only accepted product boxes. It combines the selected
 crop with catalog search, recent SKUs, candidate reference images, and an explicit
@@ -150,6 +151,11 @@ Workspace routes are bookmarkable:
 - Review: `/projects/{project_id}/review`
 - Catalog: `/projects/{project_id}/catalog`
 - Analytics: `/projects/{project_id}/analytics`
+
+Projects, photos, Previous and Next, and the project and workspace tabs are links to these
+addresses, so a click with `Ctrl` or `Cmd`, or with the middle button, opens one in a new
+browser tab and leaves the current page as it is. Browser tabs are named after the page,
+the photo first.
 
 Legacy `?image=`, `?version=`, `?fixture=`, and `?benchmark=` URLs remain supported.
 

@@ -1,22 +1,17 @@
 import type { ReactNode } from "react";
 
 import type { AuthSession } from "../auth/api";
+import { Link } from "../Link";
 import type { ProjectSummary } from "./api";
+import { PROJECTS_PATH, type ProjectPage } from "./paths";
 import { ProjectNavigation } from "./ProjectNavigation";
 
 type ProjectBandProps = {
   project: ProjectSummary;
   currentUser: AuthSession;
-  active: "overview" | "images" | "versions" | "models";
+  active: ProjectPage;
   status?: ReactNode;
   rail?: ShelfRailProps | null;
-  onBack: () => void;
-  onOverview: () => void;
-  onImages: () => void;
-  onReview: () => void;
-  onVersions: () => void;
-  onModels: () => void;
-  onAnalytics: () => void;
 };
 
 export function ProjectBand({
@@ -25,18 +20,11 @@ export function ProjectBand({
   active,
   status,
   rail,
-  onBack,
-  onOverview,
-  onImages,
-  onReview,
-  onVersions,
-  onModels,
-  onAnalytics,
 }: ProjectBandProps) {
   return (
     <section className="project-band">
       <div className="project-band-inner">
-        <button className="projects-back" type="button" onClick={onBack}>All projects</button>
+        <Link className="button-link projects-back" href={PROJECTS_PATH}>All projects</Link>
         <div className="project-band-title">
           <div>
             <h1>{project.name}</h1>
@@ -45,17 +33,7 @@ export function ProjectBand({
           {status}
         </div>
         {rail && <ShelfRail total={rail.total} finished={rail.finished} />}
-        <ProjectNavigation
-          active={active}
-          currentUser={currentUser}
-          project={project}
-          onOverview={onOverview}
-          onImages={onImages}
-          onReview={onReview}
-          onVersions={onVersions}
-          onModels={onModels}
-          onAnalytics={onAnalytics}
-        />
+        <ProjectNavigation active={active} currentUser={currentUser} project={project} />
       </div>
     </section>
   );

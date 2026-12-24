@@ -1,8 +1,12 @@
 import { useEffect, useState, type ReactNode } from "react";
 
 import type { AuthSession } from "../auth/api";
+import { Link } from "../Link";
+import { usePageTitle } from "../usePageTitle";
 import { isMissingProject, loadProject, type ProjectSummary } from "./api";
+import { BackToProjects } from "./BackToProjects";
 import { DatasetExportForm } from "./DatasetExportForm";
+import { projectPath } from "./paths";
 import { ProjectBand } from "./ProjectBand";
 import { ProjectsHeader } from "./ProjectsHeader";
 import {
@@ -17,12 +21,6 @@ import {
 type ProjectVersionsPageProps = {
   projectId: string;
   currentUser: AuthSession;
-  onBack: () => void;
-  onOpenOverview: () => void;
-  onOpenImages: () => void;
-  onOpenReview: (project: ProjectSummary) => void;
-  onOpenModels: (project: ProjectSummary) => void;
-  onOpenAnalytics: (project: ProjectSummary) => void;
   onLogout: () => Promise<void>;
 };
 
@@ -36,15 +34,10 @@ type VersionsView = {
 export function ProjectVersionsPage({
   projectId,
   currentUser,
-  onBack,
-  onOpenOverview,
-  onOpenImages,
-  onOpenReview,
-  onOpenModels,
-  onOpenAnalytics,
   onLogout,
 }: ProjectVersionsPageProps) {
   const [view, setView] = useState<VersionsView | null>(null);
+  usePageTitle("Versions", view?.project.name);
   const [status, setStatus] = useState<"loading" | "ready" | "missing" | "error">("loading");
   const [refreshKey, setRefreshKey] = useState(0);
   const [creating, setCreating] = useState(false);
@@ -116,12 +109,14 @@ export function ProjectVersionsPage({
                 ? "This project does not exist or is no longer available."
                 : "The version service could not be reached."
           }
-          action={status === "loading" ? undefined : (
-            <button type="button" onClick={status === "error" ? () => {
+          action={status === "loading" ? undefined : status === "missing" ? (
+            <BackToProjects />
+          ) : (
+            <button type="button" onClick={() => {
               setStatus("loading");
               setRefreshKey((value) => value + 1);
-            } : onBack}>
-              {status === "error" ? "Try again" : "Back to projects"}
+            }}>
+              Try again
             </button>
           )}
         />
@@ -131,12 +126,6 @@ export function ProjectVersionsPage({
           currentUser={currentUser}
           creating={creating}
           createError={createError}
-          onBack={onBack}
-          onOpenOverview={onOpenOverview}
-          onOpenImages={onOpenImages}
-          onOpenReview={() => onOpenReview(view.project)}
-          onOpenModels={() => onOpenModels(view.project)}
-          onOpenAnalytics={() => onOpenAnalytics(view.project)}
           onStartWorkingVersion={() => void startWorkingVersion()}
         />
       )}
@@ -149,24 +138,12 @@ function VersionsContent({
   currentUser,
   creating,
   createError,
-  onBack,
-  onOpenOverview,
-  onOpenImages,
-  onOpenReview,
-  onOpenModels,
-  onOpenAnalytics,
   onStartWorkingVersion,
 }: {
   view: VersionsView;
   currentUser: AuthSession;
   creating: boolean;
   createError: boolean;
-  onBack: () => void;
-  onOpenOverview: () => void;
-  onOpenImages: () => void;
-  onOpenReview: () => void;
-  onOpenModels: () => void;
-  onOpenAnalytics: () => void;
   onStartWorkingVersion: () => void;
 }) {
   const working = view.versions.find((version) => version.status === "working") ?? null;
@@ -188,13 +165,6 @@ function VersionsContent({
               : `${releases.length} immutable ${releases.length === 1 ? "release" : "releases"}`}
           </span>
         }
-        onBack={onBack}
-        onOverview={onOpenOverview}
-        onImages={onOpenImages}
-        onReview={onOpenReview}
-        onVersions={() => undefined}
-        onModels={onOpenModels}
-        onAnalytics={onOpenAnalytics}
       />
 
       <section className="project-versions-heading">
@@ -228,7 +198,7 @@ function VersionsContent({
             </div>
             <div className="working-version-review">
               <p>{reviewStatusDetail(view.review, view.reviewAvailable)}</p>
-              <button type="button" onClick={onOpenReview}>Open Review QA</button>
+              <Link className="button-link" href={projectPath(view.project.id, "review")}>Open Review QA</Link>
             </div>
           </article>
         ) : (

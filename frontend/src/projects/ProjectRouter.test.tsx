@@ -39,14 +39,17 @@ describe("ProjectRouter", () => {
 
     expect(screen.getByRole("heading", { name: "Projects" })).toBeInTheDocument();
     expect(screen.getByRole("searchbox", { name: "Search projects" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "New project" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "New project" })).toBeInTheDocument();
     const row = await screen.findByRole("row", { name: /Retail Q3 audit/ });
     expect(within(row).getByRole("rowheader")).toHaveTextContent(/^Retail Q3 audit/);
     expect(within(row).getByText("Dhaka stores")).toBeInTheDocument();
     expect(within(row).getByRole("cell", { name: "Object detection" })).toBeInTheDocument();
     expect(within(row).getByRole("cell", { name: "24" })).toBeInTheDocument();
     expect(within(row).getByText("Editable", { selector: "td" })).toBeInTheDocument();
-    expect(within(row).getByRole("button", { name: "Open Retail Q3 audit" })).toBeEnabled();
+    expect(within(row).getByRole("link", { name: "Open Retail Q3 audit" })).toHaveAttribute(
+      "href",
+      `/projects/${PROJECT_ID}`,
+    );
   });
 
   it("creates a project and opens its first-image checklist", async () => {
@@ -87,7 +90,7 @@ describe("ProjectRouter", () => {
     );
 
     await screen.findByText("Create your first project");
-    fireEvent.click(screen.getAllByRole("button", { name: "New project" })[0]!);
+    fireEvent.click(screen.getAllByRole("link", { name: "New project" })[0]!);
     fireEvent.change(screen.getByLabelText("Project name"), {
       target: { value: "Retail Q3 audit" },
     });
@@ -109,7 +112,7 @@ describe("ProjectRouter", () => {
     expect(await screen.findByText("Retail Q3 audit")).toBeInTheDocument();
     expect(await screen.findByRole("heading", { name: "First image checklist" })).toBeInTheDocument();
     expect(screen.getByText("1 of 3 steps complete")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Upload first image" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Upload first image" })).toBeInTheDocument();
     expect(createBody).toMatchObject({
       name: "Retail Q3 audit",
       project_type: "instance_segmentation",
@@ -120,7 +123,7 @@ describe("ProjectRouter", () => {
     });
     expect(window.location.pathname).toBe(`/projects/${PROJECT_ID}`);
 
-    fireEvent.click(screen.getByRole("button", { name: "Upload first image" }));
+    fireEvent.click(screen.getByRole("link", { name: "Upload first image" }));
     await waitFor(() => expect(window.location.pathname).toBe(
       `/projects/${PROJECT_ID}/images`,
     ));
@@ -148,7 +151,7 @@ describe("ProjectRouter", () => {
       />,
     );
     await screen.findByText("Create your first project");
-    fireEvent.click(screen.getAllByRole("button", { name: "New project" })[0]!);
+    fireEvent.click(screen.getAllByRole("link", { name: "New project" })[0]!);
     fireEvent.change(screen.getByLabelText("Project name"), {
       target: { value: "Existing" },
     });
@@ -179,7 +182,7 @@ describe("ProjectRouter", () => {
       />,
     );
     await screen.findByText("Create your first project");
-    fireEvent.click(screen.getAllByRole("button", { name: "New project" })[0]!);
+    fireEvent.click(screen.getAllByRole("link", { name: "New project" })[0]!);
     fireEvent.change(screen.getByLabelText("Project name"), {
       target: { value: "Second store" },
     });
@@ -205,7 +208,7 @@ describe("ProjectRouter", () => {
     );
 
     await screen.findByText("Retail Q3 audit");
-    expect(screen.queryByRole("button", { name: "New project" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "New project" })).not.toBeInTheDocument();
   });
 
   it("does not expose the creation form through an annotator deep link", async () => {
@@ -272,7 +275,7 @@ describe("ProjectRouter", () => {
         onLogout={vi.fn()}
       />,
     );
-    fireEvent.click(await screen.findByRole("button", { name: "Open Retail Q3 audit" }));
+    fireEvent.click(await screen.findByRole("link", { name: "Open Retail Q3 audit" }));
 
     expect(await screen.findByText("Project overview")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Retail Q3 audit" })).toBeInTheDocument();
@@ -288,7 +291,7 @@ describe("ProjectRouter", () => {
     expect(screen.queryByRole("heading", { name: "First image checklist" })).not.toBeInTheDocument();
     expect(window.location.pathname).toBe(`/projects/${PROJECT_ID}`);
 
-    fireEvent.click(screen.getByRole("button", { name: "Review" }));
+    fireEvent.click(screen.getByRole("link", { name: "Review" }));
     expect(await screen.findByText("Quality review")).toBeInTheDocument();
     await waitFor(() => expect(screen.getByText("API online")).toBeInTheDocument());
     expect(window.location.pathname).toBe(`/projects/${PROJECT_ID}/review`);
@@ -338,7 +341,7 @@ describe("ProjectRouter", () => {
     );
 
     expect(await screen.findByText("Quality review")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^Retail Q3 audit$/ })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /^Retail Q3 audit$/ })).toBeInTheDocument();
     expect(screen.queryByText(/dense-shelf-demonstration/)).not.toBeInTheDocument();
     expect(window.location.pathname).toBe(`/projects/${PROJECT_ID}/review`);
   });
@@ -457,7 +460,7 @@ describe("ProjectRouter", () => {
 
     expect(await screen.findByRole("heading", { name: "Retail Q3 audit" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Models" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Analytics" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Analytics" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Settings" })).not.toBeInTheDocument();
   });
 
@@ -488,10 +491,62 @@ describe("ProjectRouter", () => {
     );
 
     await screen.findByRole("heading", { name: "Retail Q3 audit" });
-    fireEvent.click(screen.getByRole("button", { name: "Analytics" }));
+    fireEvent.click(screen.getByRole("link", { name: "Analytics" }));
 
     expect(window.location.pathname).toBe(`/projects/${PROJECT_ID}/analytics`);
     expect(await screen.findByRole("heading", { name: "Analytics unavailable" })).toBeInTheDocument();
+  });
+
+  it("gives every project tab an address of its own", async () => {
+    window.history.replaceState({}, "", `/projects/${PROJECT_ID}`);
+    stubProject();
+    renderRouter();
+
+    const tabs = await screen.findByRole("navigation", { name: "Project" });
+    const addresses = within(tabs)
+      .getAllByRole("link")
+      .map((tab) => [tab.textContent, tab.getAttribute("href")]);
+    expect(addresses).toEqual([
+      ["Overview", `/projects/${PROJECT_ID}`],
+      ["Images", `/projects/${PROJECT_ID}/images`],
+      ["Review", `/projects/${PROJECT_ID}/review`],
+      ["Versions", `/projects/${PROJECT_ID}/versions`],
+      ["Models", `/projects/${PROJECT_ID}/models`],
+      ["Analytics", `/projects/${PROJECT_ID}/analytics`],
+    ]);
+    expect(within(tabs).getByRole("link", { current: "page" })).toHaveTextContent("Overview");
+    expect(within(tabs).getByRole("button", { name: "Annotate" })).toBeDisabled();
+  });
+
+  it("offers no review link without a working version", async () => {
+    window.history.replaceState({}, "", `/projects/${PROJECT_ID}`);
+    stubProject({ ...PROJECT, open_version_id: null });
+    renderRouter();
+
+    const tabs = await screen.findByRole("navigation", { name: "Project" });
+    expect(within(tabs).getByRole("button", { name: "Review" })).toBeDisabled();
+    expect(within(tabs).queryByRole("link", { name: "Review" })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["/projects", "Projects - CVSight"],
+    ["/projects/new", "New project - CVSight"],
+    [`/projects/${PROJECT_ID}`, "Retail Q3 audit - CVSight"],
+    [`/projects/${PROJECT_ID}/images`, "Images - Retail Q3 audit - CVSight"],
+    [`/projects/${PROJECT_ID}/versions`, "Versions - Retail Q3 audit - CVSight"],
+    [`/projects/${PROJECT_ID}/models`, "Models - Retail Q3 audit - CVSight"],
+    [`/projects/${PROJECT_ID}/review`, "Review QA - Retail Q3 audit - CVSight"],
+    [`/projects/${PROJECT_ID}/analytics`, "Analytics - Retail Q3 audit - CVSight"],
+  ])("names the page at %s", async (path, title) => {
+    window.history.replaceState({}, "", path);
+    stubProject();
+    const { unmount } = renderRouter();
+
+    await waitFor(() => expect(document.title).toBe(title));
+
+    // Signing out must not leave a project's name on the tab.
+    unmount();
+    expect(document.title).toBe("CVSight");
   });
 
   it("shows a safe not-found state for an absent project", async () => {
@@ -512,7 +567,7 @@ describe("ProjectRouter", () => {
     );
 
     expect(await screen.findByRole("heading", { name: "Project not found" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Back to projects" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Back to projects" })).toBeInTheDocument();
   });
 
   it("keeps the overview usable and retries unavailable progress", async () => {
@@ -590,7 +645,7 @@ describe("ProjectRouter", () => {
       />,
     );
 
-    fireEvent.click(await screen.findByRole("button", { name: "Versions" }));
+    fireEvent.click(await screen.findByRole("link", { name: "Versions" }));
     expect(await screen.findByRole("heading", { name: "Versions and releases" })).toBeInTheDocument();
     expect(screen.getByText("2 unresolved")).toBeInTheDocument();
     expect(
@@ -735,6 +790,31 @@ function versionResponse(
     } : null,
     export_types: status === "released" ? ["detection"] : [],
   };
+}
+
+function renderRouter() {
+  return render(
+    <ProjectRouter currentUser={{ username: "owner", role: "owner" }} onLogout={vi.fn()} />,
+  );
+}
+
+function stubProject(project: object = PROJECT) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/datasets") {
+        return Promise.resolve(response(200, [project]));
+      }
+      if (url === `/api/datasets/${PROJECT_ID}`) {
+        return Promise.resolve(response(200, project));
+      }
+      if (url === `/api/datasets/${PROJECT_ID}/versions`) {
+        return Promise.resolve(response(200, []));
+      }
+      return Promise.resolve(response(404, NOT_FOUND));
+    }),
+  );
 }
 
 function response(status: number, body: unknown) {

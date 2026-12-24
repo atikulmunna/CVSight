@@ -1,7 +1,15 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import App from "./App";
+
+const PHOTO_ID = "11111111-1111-4111-8111-111111111111";
+const NEXT_ID = "44444444-4444-4444-8444-444444444444";
+const DATASET_ID = "55555555-5555-4555-8555-555555555555";
+
+function photoAddress(imageId: string) {
+  return `/projects/${DATASET_ID}/annotate/${imageId}`;
+}
 
 afterEach(() => {
   localStorage.clear();
@@ -91,7 +99,7 @@ describe("App health", () => {
     render(<App />);
 
     fireEvent.click(screen.getByRole("button", { name: "SKU catalog" }));
-    expect(screen.getByLabelText("SKU catalog search")).toBeInTheDocument();
+    expect(await screen.findByLabelText("SKU catalog search")).toBeInTheDocument();
     expect(
       await screen.findByText(
         "API unavailable. Showing the read-only 2,001 SKU fixture",
@@ -99,7 +107,7 @@ describe("App health", () => {
     ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Verify boxes" }));
-    expect(screen.getByLabelText("Shelf annotation canvas")).toBeInTheDocument();
+    expect(await screen.findByLabelText("Shelf annotation canvas")).toBeInTheDocument();
   });
 
   it("opens the explicit SKU assignment workspace", async () => {
@@ -125,7 +133,7 @@ describe("App health", () => {
     expect(document.querySelector(".sku-picker-popover")).toBeInTheDocument();
   });
 
-  it("opens the quality review workspace", () => {
+  it("opens the quality review workspace", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue({
@@ -137,11 +145,11 @@ describe("App health", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Review QA" }));
 
-    expect(screen.getByText("Open a dataset review")).toBeInTheDocument();
+    expect(await screen.findByText("Open a dataset review")).toBeInTheDocument();
     expect(screen.getByText("Blocking risks must be cleared")).toBeInTheDocument();
   });
 
-  it("opens the analytics workspace", () => {
+  it("opens the analytics workspace", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue({
@@ -153,7 +161,7 @@ describe("App health", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Analytics" }));
 
-    expect(screen.getByText("Open an immutable snapshot")).toBeInTheDocument();
+    expect(await screen.findByText("Open an immutable snapshot")).toBeInTheDocument();
     expect(screen.getByText("Verified snapshot metrics")).toBeInTheDocument();
   });
 
@@ -252,15 +260,20 @@ describe("App health", () => {
       await answered;
       return load(input, init);
     });
-    render(<App imageId={imageId} projectLabel="Pilot project" onExitWorkspace={vi.fn()} />);
+    render(<App imageId={imageId} projectLabel="Pilot project" datasetId={DATASET_ID} />);
 
     expect(screen.getByRole("status")).toHaveTextContent("Loading photo");
-    expect(screen.getByRole("button", { name: "Pilot project" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Pilot project" })).toHaveAttribute(
+      "href",
+      `/projects/${DATASET_ID}/images`,
+    );
+    expect(document.title).toBe("Verify boxes - Pilot project - CVSight");
     expect(screen.queryByLabelText("Shelf annotation canvas")).not.toBeInTheDocument();
     expect(screen.queryByText(/verified$/)).not.toBeInTheDocument();
 
     answer();
     expect(await screen.findByText("pilot-shelf.jpg")).toBeInTheDocument();
+    expect(document.title).toBe("pilot-shelf.jpg - Verify boxes - Pilot project - CVSight");
     expect(screen.getByText("1/1 verified")).toBeInTheDocument();
     expect(screen.queryByText("Loading photo")).not.toBeInTheDocument();
   });
@@ -339,7 +352,6 @@ describe("App health", () => {
     const imageId = "11111111-1111-4111-8111-111111111111";
     const previous = "33333333-3333-4333-8333-333333333333";
     const next = "44444444-4444-4444-8444-444444444444";
-    const datasetId = "55555555-5555-4555-8555-555555555555";
     const versionId = "66666666-6666-4666-8666-666666666666";
     const fetcher = liveImageFetch(imageId, "verified", "accepted", {
       previous_id: previous,
@@ -348,24 +360,22 @@ describe("App health", () => {
       total: 3,
     });
     vi.stubGlobal("fetch", fetcher);
-    const onOpenImage = vi.fn();
 
     render(
       <App
         imageId={imageId}
-        datasetId={datasetId}
+        datasetId={DATASET_ID}
         datasetVersionId={versionId}
         initialWorkspace="verify"
-        onOpenImage={onOpenImage}
       />,
     );
 
     expect(await screen.findByLabelText("Photo position")).toHaveTextContent("2 of 3");
-    fireEvent.click(screen.getByRole("button", { name: "Previous" }));
-    await waitFor(() => expect(onOpenImage).toHaveBeenCalledWith(previous));
+    fireEvent.click(screen.getByRole("link", { name: "Previous" }));
+    await waitFor(() => expect(window.location.pathname).toBe(photoAddress(previous)));
 
     fireEvent.click(await screen.findByRole("button", { name: "Mark reviewed and next" }));
-    await waitFor(() => expect(onOpenImage).toHaveBeenLastCalledWith(next));
+    await waitFor(() => expect(window.location.pathname).toBe(photoAddress(next)));
     expect(fetcher).toHaveBeenCalledWith(
       `/api/images/${imageId}/reviewed`,
       expect.objectContaining({ method: "POST" }),
@@ -376,21 +386,26 @@ describe("App health", () => {
     const photo = await openEditedPhoto(() => Promise.resolve({ ok: false, status: 500 }));
     const message = "Changes could not be saved, so this photo stays open.";
 
-    for (const name of ["Next", "Previous", "SKU catalog", /^Pilot project/, "Sign out"]) {
-      fireEvent.click(screen.getByRole("button", { name }));
+    const leaving = ["Next", "Previous", "SKU catalog", /^Pilot project/, "CVSight projects"];
+    for (const control of [
+      ...leaving.map((name) => screen.getByRole("link", { name })),
+      screen.getByRole("button", { name: "Sign out" }),
+    ]) {
+      fireEvent.click(control);
       expect(await screen.findByText(message)).toBeInTheDocument();
-      await waitFor(() => expect(screen.getByRole("button", { name: "Next" })).toBeEnabled());
+      await waitFor(() =>
+        expect(screen.getByRole("link", { name: "Next" })).not.toHaveAttribute("aria-disabled"),
+      );
     }
-    expect(photo.onOpenImage).not.toHaveBeenCalled();
-    expect(photo.onExitWorkspace).not.toHaveBeenCalled();
+    expect(window.location.pathname).toBe("/");
     expect(photo.onLogout).not.toHaveBeenCalled();
     expect(screen.getByLabelText("Shelf annotation canvas")).toBeInTheDocument();
 
     photo.answerSaves(() => photo.saved);
     fireEvent.click(screen.getByRole("button", { name: "Save now" }));
     await waitFor(() => expect(screen.queryByText(message)).not.toBeInTheDocument());
-    fireEvent.click(screen.getByRole("button", { name: "Next" }));
-    await waitFor(() => expect(photo.onOpenImage).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole("link", { name: "Next" }));
+    await waitFor(() => expect(window.location.pathname).toBe(photoAddress(NEXT_ID)));
   });
 
   it.each(["Next", "Assign SKUs"])("lets a running save finish before %s", async (name) => {
@@ -402,17 +417,18 @@ describe("App health", () => {
         }),
     );
     fireEvent.click(screen.getByRole("button", { name: "Save now" }));
-    fireEvent.click(screen.getByRole("button", { name }));
+    fireEvent.click(screen.getByRole("link", { name }));
     await act(async () => {});
-    expect(photo.onOpenImage).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: "Verify boxes" })).toHaveClass("is-active");
+    expect(window.location.pathname).toBe("/");
+    expect(screen.getByRole("link", { name: "Verify boxes" })).toHaveClass("is-active");
 
     await act(async () => finishSave(await photo.saved));
 
     if (name === "Next") {
-      expect(photo.onOpenImage).toHaveBeenCalledTimes(1);
+      expect(window.location.pathname).toBe(photoAddress(NEXT_ID));
     } else {
-      expect(screen.getByRole("button", { name })).toHaveClass("is-active");
+      expect(window.location.pathname).toBe(`${photoAddress(PHOTO_ID)}/assign`);
+      expect(screen.getByRole("link", { name })).toHaveClass("is-active");
     }
     // Nothing is left to send, so the next workspace cannot repeat the edit.
     expect(JSON.parse(localStorage.getItem(localStorage.key(0)!)!).pending).toEqual([]);
@@ -421,13 +437,123 @@ describe("App health", () => {
   it("takes unsaved edits along between the two workspaces of one photo", async () => {
     await openEditedPhoto(() => Promise.reject(new TypeError("offline")));
 
-    fireEvent.click(screen.getByRole("button", { name: "Assign SKUs" }));
+    fireEvent.click(screen.getByRole("link", { name: "Assign SKUs" }));
 
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Assign SKUs" })).toHaveClass("is-active"),
+      expect(screen.getByRole("link", { name: "Assign SKUs" })).toHaveClass("is-active"),
     );
     expect(screen.queryByText(/this photo stays open/)).not.toBeInTheDocument();
     expect(screen.getByText("Recovered local work")).toBeInTheDocument();
+  });
+
+  it("gives the photo's tabs and neighbors addresses of their own", async () => {
+    await openEditedPhoto(() => Promise.reject(new TypeError("offline")));
+
+    const addresses = within(screen.getByRole("navigation", { name: "Workspace" }))
+      .getAllByRole("link")
+      .map((tab) => [tab.textContent, tab.getAttribute("href")]);
+    expect(addresses).toEqual([
+      ["Verify boxes", photoAddress(PHOTO_ID)],
+      ["Assign SKUs", `${photoAddress(PHOTO_ID)}/assign`],
+      ["Propagate", `${photoAddress(PHOTO_ID)}/propagate`],
+      ["Review QA", `/projects/${DATASET_ID}/review`],
+      ["SKU catalog", `/projects/${DATASET_ID}/catalog`],
+      ["Analytics", `/projects/${DATASET_ID}/analytics`],
+    ]);
+    expect(screen.getByRole("link", { name: "Next" })).toHaveAttribute(
+      "href",
+      photoAddress(NEXT_ID),
+    );
+  });
+
+  it("saves before leaving a photo that was opened outside a project", async () => {
+    window.history.replaceState({}, "", `/?image=${PHOTO_ID}`);
+    const load = liveImageFetch(PHOTO_ID, "verified", "accepted");
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).startsWith("/api/annotations/")
+        ? Promise.resolve({ ok: false, status: 500, json: async () => null })
+        : load(input, init),
+    );
+    render(<App />);
+    fireEvent.keyDown(await screen.findByLabelText("Shelf annotation canvas"), {
+      key: "ArrowRight",
+      altKey: true,
+    });
+
+    fireEvent.click(screen.getByRole("link", { name: "CVSight projects" }));
+
+    expect(
+      await screen.findByText("The server could not save. Your changes are kept on this device."),
+    ).toBeInTheDocument();
+    expect(window.location.search).toBe(`?image=${PHOTO_ID}`);
+  });
+
+  it("says why a photo opened outside a project stays open", async () => {
+    window.history.replaceState({}, "", `/?image=${PHOTO_ID}`);
+    const load = liveImageFetch(PHOTO_ID, "verified", "accepted");
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).startsWith("/api/annotations/")
+        ? Promise.resolve({
+            ok: false,
+            status: 422,
+            json: async () => ({ detail: { code: "invalid_geometry", message: "no" } }),
+          })
+        : load(input, init),
+    );
+    render(<App />);
+    fireEvent.keyDown(await screen.findByLabelText("Shelf annotation canvas"), {
+      key: "ArrowRight",
+      altKey: true,
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "SKU catalog" }));
+
+    expect(await screen.findByText(/this photo stays open/)).toBeInTheDocument();
+  });
+
+  it("lets go of the demo photo, whose edits have nowhere to be saved", async () => {
+    window.history.replaceState({}, "", "/?version=66666666-6666-4666-8666-666666666666");
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 422, json: async () => ({}) }));
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Verify boxes" }));
+    const canvas = await screen.findByLabelText("Shelf annotation canvas");
+    fireEvent.keyDown(canvas, { key: "c", ctrlKey: true });
+    fireEvent.keyDown(canvas, { key: "v", ctrlKey: true });
+
+    fireEvent.click(screen.getByRole("button", { name: "Review QA" }));
+
+    await waitFor(() =>
+      expect(screen.queryByLabelText("Shelf annotation canvas")).not.toBeInTheDocument(),
+    );
+  });
+
+  it.each([
+    ["Cmd+click", (tab: HTMLElement) => fireEvent.click(tab, { metaKey: true })],
+    ["a middle click", (tab: HTMLElement) => fireEvent(tab, new MouseEvent("auxclick", { bubbles: true, button: 1 }))],
+  ])("saves at once when %s opens the photo in a new tab", async (_label, open) => {
+    const save = vi.fn(() => new Promise(() => {}));
+    await openEditedPhoto(save);
+    expect(save).not.toHaveBeenCalled();
+    // jsdom would report that it cannot open a page.
+    const stop = (event: Event) => event.preventDefault();
+    document.addEventListener("click", stop);
+
+    open(screen.getByRole("link", { name: "Assign SKUs" }));
+
+    document.removeEventListener("click", stop);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(window.location.pathname).toBe("/");
+  });
+
+  it("does not open another photo while a save is running", async () => {
+    const photo = await openEditedPhoto(() => new Promise(() => {}));
+    fireEvent.click(screen.getByRole("link", { name: "Next" }));
+    const previous = screen.getByRole("link", { name: "Previous" });
+    await waitFor(() => expect(previous).toHaveAttribute("aria-disabled", "true"));
+
+    expect(fireEvent.click(previous)).toBe(false);
+    expect(window.location.pathname).toBe("/");
+    expect(photo.onLogout).not.toHaveBeenCalled();
   });
 
   it("shows only workspaces allowed for an annotator", () => {
@@ -452,10 +578,9 @@ describe("App health", () => {
 
 // Opens a project photo with neighbors and moves its box, so one edit waits to be saved.
 async function openEditedPhoto(answer: () => Promise<unknown>) {
-  const imageId = "11111111-1111-4111-8111-111111111111";
-  const load = liveImageFetch(imageId, "verified", "accepted", {
+  const load = liveImageFetch(PHOTO_ID, "verified", "accepted", {
     previous_id: "33333333-3333-4333-8333-333333333333",
-    next_id: "44444444-4444-4444-8444-444444444444",
+    next_id: NEXT_ID,
     position: 2,
     total: 3,
   });
@@ -464,13 +589,11 @@ async function openEditedPhoto(answer: () => Promise<unknown>) {
     String(input).startsWith("/api/annotations/") ? answerSave() : load(input, init),
   );
   const photo = {
-    onOpenImage: vi.fn(),
-    onExitWorkspace: vi.fn(),
     onLogout: vi.fn().mockResolvedValue(undefined),
     answerSaves: (next: () => Promise<unknown>) => {
       answerSave = next;
     },
-    saved: load(`/api/images/${imageId}/annotations`).then(
+    saved: load(`/api/images/${PHOTO_ID}/annotations`).then(
       async (response: { json: () => Promise<{ annotations: object[] }> }) => ({
         ok: true,
         status: 200,
@@ -484,13 +607,11 @@ async function openEditedPhoto(answer: () => Promise<unknown>) {
   };
   render(
     <App
-      imageId={imageId}
-      datasetId="55555555-5555-4555-8555-555555555555"
+      imageId={PHOTO_ID}
+      datasetId={DATASET_ID}
       datasetVersionId="66666666-6666-4666-8666-666666666666"
       initialWorkspace="verify"
       projectLabel="Pilot project"
-      onOpenImage={photo.onOpenImage}
-      onExitWorkspace={photo.onExitWorkspace}
       onLogout={photo.onLogout}
     />,
   );
