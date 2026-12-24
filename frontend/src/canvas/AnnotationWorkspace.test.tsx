@@ -388,6 +388,40 @@ describe("AnnotationWorkspace", () => {
     expect(selected[0]).toHaveAttribute("data-annotation-id", "local-2");
   });
 
+  it("opens the whole photo and pans only to boxes picked later", () => {
+    const { container } = render(<AnnotationWorkspace fixture={boxesAtTheEdges()} />);
+    const scene = container.querySelector<HTMLElement>(".canvas-scene")!;
+    const opened = scene.style.transform;
+    const fit = screen.getByRole("button", { name: "Fit" });
+
+    expect(container.querySelector(".annotation.is-selected")).toHaveAttribute(
+      "data-annotation-id",
+      "local-1",
+    );
+    fireEvent.click(fit);
+    expect(scene.style.transform).toBe(opened);
+
+    fireEvent.click(screen.getByRole("option", { name: /local-2/ }));
+    expect(scene.style.transform).not.toBe(opened);
+
+    // The box the photo opened on is not special once another one was picked.
+    fireEvent.click(fit);
+    fireEvent.click(screen.getByRole("option", { name: /local-1/ }));
+    expect(scene.style.transform).not.toBe(opened);
+  });
+
+  it("pans to a requested box, so the tools never cover it", () => {
+    const { container } = render(
+      <AnnotationWorkspace fixture={boxesAtTheEdges()} openOnAnnotationId="server-1" />,
+    );
+    const scene = container.querySelector<HTMLElement>(".canvas-scene")!;
+    const opened = scene.style.transform;
+
+    fireEvent.click(screen.getByRole("button", { name: "Fit" }));
+
+    expect(scene.style.transform).not.toBe(opened);
+  });
+
   it("selects nothing when the requested box is not on the photo", () => {
     const { container } = render(
       <AnnotationWorkspace fixture={twoSavedBoxes()} openOnAnnotationId="server-3" />,
@@ -890,7 +924,7 @@ describe("AnnotationWorkspace", () => {
     const viewport = screen.getByLabelText("Shelf annotation canvas");
     const scene = () => first.container.querySelector(".canvas-scene")!;
 
-    expect(screen.queryByText("Some boxes hidden")).not.toBeInTheDocument();
+    expect(first.container.querySelector(".canvas-context")).toBeNull();
     fireEvent.click(screen.getByRole("checkbox", { name: "Gaps" }));
     expect(scene()).toHaveClass("hides-gap");
     expect(screen.getByText("Some boxes hidden")).toBeInTheDocument();
@@ -1876,6 +1910,18 @@ function rowIds(container: HTMLElement) {
   return [...container.querySelectorAll(".box-row")].map(
     (row) => row.getAttribute("data-annotation-id")!,
   );
+}
+
+function boxesAtTheEdges() {
+  const fixture = twoSavedBoxes();
+  const [first, last] = fixture.annotations;
+  return {
+    ...fixture,
+    annotations: [
+      { ...first!, x: 0, y: 0 },
+      { ...last!, x: fixture.width - last!.width, y: fixture.height - last!.height },
+    ],
+  };
 }
 
 function twoSavedBoxes() {

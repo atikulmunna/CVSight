@@ -504,6 +504,7 @@ export default function App({
       )}
       {!gapReview && reviewImageLoaded && editsPhoto(workspace) && (
         <ImageReviewBar
+          photoName={fixture.name}
           busy={reviewBusy}
           reviewed={imageReviewed}
           unresolvedCount={unresolvedCount}

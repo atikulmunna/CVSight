@@ -328,10 +328,14 @@ export function AnnotationWorkspace({
     return () => window.removeEventListener("resize", handleResize);
   }, [fitView]);
 
+  // The whole photo shows when it opens, and panning to its first box would push it off
+  // center. Boxes picked later, or asked for, are moved clear of the edges and the tools.
+  const openedOnRef = useRef(openOnAnnotationId || isGapReview ? null : selectedBox);
   useEffect(() => {
-    if (!selectedBox) {
+    if (!selectedBox || selectedBox === openedOnRef.current) {
       return;
     }
+    openedOnRef.current = null;
     setTransform((current) =>
       revealBox(current, viewportSize(viewportRef.current), selectedBox),
     );
@@ -750,18 +754,10 @@ export function AnnotationWorkspace({
       />
 
       <section className={`canvas-column${isGapReview ? "" : " has-row-strip"}`}>
-        <div className="canvas-context">
-          <span>
-            {isGapReview ? "Gap review" : "Shelf photo"}
-          </span>
-          <span>{fixture.name}</span>
-          {smartMessage && (
-            <span className="smart-box-message" role="status">
-              {smartMessage}
-            </span>
-          )}
-          {(hideAll || display.hiddenClasses.length > 0) && <span>Some boxes hidden</span>}
-        </div>
+        <CanvasNotes
+          message={smartMessage}
+          boxesHidden={hideAll || display.hiddenClasses.length > 0}
+        />
         <div
           className={`canvas-viewport tool-${tool}${panning ? " is-panning" : ""}${
             spaceHeld || tool === "pan" ? " is-pan-ready" : ""
@@ -1054,6 +1050,22 @@ export function AnnotationWorkspace({
         <ShortcutHelp context={{ mode, isGapReview, outlinesProducts }} onClose={closeHelp} />
       )}
     </main>
+  );
+}
+
+function CanvasNotes({ message, boxesHidden }: { message: string | null; boxesHidden: boolean }) {
+  if (!message && !boxesHidden) {
+    return null;
+  }
+  return (
+    <div className="canvas-context">
+      {message && (
+        <span className="smart-box-message" role="status">
+          {message}
+        </span>
+      )}
+      {boxesHidden && <span>Some boxes hidden</span>}
+    </div>
   );
 }
 

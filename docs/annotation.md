@@ -7,7 +7,9 @@ The annotation workspaces, the SAM-assisted tools, the SKU catalog, review and s
 The production canvas uses native SVG overlays over an image layer inside one shared
 pan and zoom transform. Every overlay has a constant-width dark halo and a workflow
 cue that does not rely on color alone. The box list is virtualized while all overlays
-remain present in the SVG for direct hit testing.
+remain present in the SVG for direct hit testing. A photo opens whole and centered. Its
+name, Previous, Next and **Mark reviewed** sit in a strip above the workspace, so they
+never cover the shelf.
 
 Canvas controls:
 
