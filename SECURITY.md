@@ -94,6 +94,10 @@ its pinned base with current security packages, and scans each resulting local i
 with pinned Trivy 0.74.0. Any fixable high or critical finding fails the command. The script requires network access and Docker.
 Passing evidence is retained locally at `benchmark-local/t039-security-report.json`.
 
+The Python audit has one exception, CVE-2026-137940 in Pillow. It can crash a program that
+uses `ImageMath`, which CVSight does not, and it has no fixed release yet. Remove the
+exception from the script when Pillow publishes one.
+
 The image build passes `--no-cache`, and that flag carries the gate's meaning. The base
 image is pinned by digest, so `--pull` never invalidates anything and Docker will reuse
 the `apt-get upgrade` layer from whenever it was first built. A cached layer stops
