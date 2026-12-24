@@ -351,7 +351,8 @@ are configured with, so the operator points each worker at the promoted artifact
 FiftyOne is an operator-only, read-only projection of an immutable dataset snapshot.
 PostgreSQL remains authoritative, and the projection is not exposed to the browser.
 Deleting a projection never deletes snapshot, annotation, catalog, or managed media
-records.
+records. It holds every photo of the snapshot, also those left out at sign-off; filter
+them out by their `status` tag to see only what the release exports.
 
 FiftyOne 1.19.0 requires Python 3.10 through 3.12, so install it in a separate Python
 3.12 environment when the main application uses a newer Python version:

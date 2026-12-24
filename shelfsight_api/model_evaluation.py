@@ -17,7 +17,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import Connection, func, select
 
 from shelfsight_api.config import get_media_root
-from shelfsight_api.data_model import register_snapshot_artifact
+from shelfsight_api.data_model import is_in_release, register_snapshot_artifact
 from shelfsight_api.database import get_engine
 from shelfsight_api.detector_metrics import (
     DENSE_IMAGE_THRESHOLD,
@@ -59,7 +59,7 @@ def enqueue_detector_evaluation(
         raise InvalidRuntimeUrlError(str(error)) from error
     photos = connection.execute(
         select(func.count()).where(
-            dataset_snapshot_images.c.dataset_version_id == dataset_version_id
+            dataset_snapshot_images.c.dataset_version_id == dataset_version_id, is_in_release()
         )
     ).scalar_one()
     row, _ = enqueue_job(

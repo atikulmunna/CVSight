@@ -26,7 +26,7 @@ from shelfsight_api.export_service import (
     write_detection_export,
     write_recognition_export,
 )
-from shelfsight_api.export_split import SplitRatioError, parse_split_ratios
+from shelfsight_api.export_split import DEFAULT_SPLIT, SplitRatioError, parse_split_ratios
 
 router = APIRouter(prefix="/api")
 
@@ -43,7 +43,7 @@ def export_dataset_version(
     export_type: ExportType,
     archive: Annotated[IO[bytes], Depends(temporary_archive)],
     classes: ClassMode = "product",
-    split: str = "70,20,10",
+    split: str = DEFAULT_SPLIT,
 ) -> Response:
     """Download an export. Class mode and split ratios apply to the training formats;
     the detection and recognition exports keep their own fixed layout."""

@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from datetime import datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, status
 from pydantic import BaseModel, Field, field_validator, model_validator
+from sqlalchemy import Connection
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from shelfsight_api.api_errors import api_error
@@ -35,6 +37,7 @@ from shelfsight_api.dataset_service import (
 )
 from shelfsight_api.export_service import ExportType
 from shelfsight_api.models import ProjectType
+from shelfsight_api.release_readiness import get_release_readiness
 
 router = APIRouter(prefix="/api")
 
@@ -145,6 +148,38 @@ class DatasetVersionProgressResponse(BaseModel):
     annotations: ProgressAnnotationsResponse
     identity: ProgressIdentityResponse
     qa: ProgressQaResponse
+
+
+class ReadinessSkuResponse(BaseModel):
+    sku_id: UUID
+    name: str
+    boxes: int
+    previous_boxes: int
+
+
+class ReadinessSplitResponse(BaseModel):
+    name: Literal["train", "valid", "test"]
+    images: int
+    boxes: int
+
+
+class PreviousReleaseResponse(BaseModel):
+    boxes: int
+    added_images: int
+    removed_images: int
+
+
+class ReleaseReadinessResponse(BaseModel):
+    dataset_version_id: UUID
+    images: ProgressImagesResponse
+    boxes: int
+    products_without_sku: int
+    min_sku_boxes: int
+    sku_count: int
+    scarce_sku_count: int
+    skus: list[ReadinessSkuResponse]
+    splits: list[ReadinessSplitResponse]
+    previous: PreviousReleaseResponse | None
 
 
 class VersionReviewSignoffResponse(BaseModel):
@@ -395,10 +430,25 @@ def create_working_version(
 def dataset_version_progress(
     dataset_version_id: UUID,
 ) -> DatasetVersionProgressResponse:
+    progress = _read_version(get_dataset_version_progress, dataset_version_id)
+    return DatasetVersionProgressResponse.model_validate(progress)
+
+
+@router.get(
+    "/dataset-versions/{dataset_version_id}/readiness",
+    response_model=ReleaseReadinessResponse,
+)
+def release_readiness(dataset_version_id: UUID) -> ReleaseReadinessResponse:
+    readiness = _read_version(get_release_readiness, dataset_version_id)
+    return ReleaseReadinessResponse.model_validate(readiness)
+
+
+def _read_version(
+    read: Callable[[Connection, UUID], dict[str, Any]], dataset_version_id: UUID
+) -> dict[str, Any]:
     try:
         with get_engine().connect() as connection:
-            progress = get_dataset_version_progress(connection, dataset_version_id)
-        return DatasetVersionProgressResponse.model_validate(progress)
+            return read(connection, dataset_version_id)
     except DatasetVersionProgressNotFoundError as error:
         raise api_error(
             status.HTTP_404_NOT_FOUND,

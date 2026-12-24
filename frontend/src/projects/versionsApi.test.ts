@@ -3,12 +3,14 @@ import { describe, expect, it, vi } from "vitest";
 import {
   createWorkingVersion,
   loadProjectVersions,
+  loadReleaseReadiness,
   loadWorkingVersionReview,
   ProjectVersionsApiError,
   splitProblem,
   trainingExportUrl,
   versionExportUrl,
 } from "./versionsApi";
+import { readinessResponse } from "./readinessFixture";
 
 const PROJECT_ID = "11111111-1111-4111-8111-111111111111";
 const WORKING_ID = "22222222-2222-4222-8222-222222222222";
@@ -60,6 +62,42 @@ describe("project versions API", () => {
       method: "POST",
       headers: { Accept: "application/json" },
     });
+  });
+
+  it("loads what a release would hold", async () => {
+    const fetcher = vi.fn().mockResolvedValue(response(200, readinessResponse(WORKING_ID)));
+
+    const readiness = await loadReleaseReadiness(WORKING_ID, fetcher);
+
+    expect(fetcher).toHaveBeenCalledWith(`/api/dataset-versions/${WORKING_ID}/readiness`, {
+      headers: { Accept: "application/json" },
+    });
+    expect(readiness).toMatchObject({
+      images: { total: 10, finished: 6 },
+      productsWithoutSku: 7,
+      minSkuBoxes: 20,
+      scarceSkuCount: 1,
+      previous: { boxes: 128, addedImages: 2, removedImages: 1 },
+    });
+    expect(readiness.skus[0]).toEqual({
+      id: "55555555-5555-4555-8555-555555555555",
+      name: "Cola Zero",
+      boxes: 3,
+      previousBoxes: 5,
+    });
+  });
+
+  it.each([
+    ["another version", { dataset_version_id: RELEASE_ID }],
+    ["more finished photos than photos", { images: { total: 5, finished: 6 } }],
+    ["more scarce SKUs than SKUs", { scarce_sku_count: 3 }],
+    ["an unknown split", { splits: [{ name: "extra", images: 6, boxes: 130 }] }],
+  ])("refuses a readiness response with %s", async (_case, change) => {
+    const body = { ...readinessResponse(WORKING_ID), ...change };
+
+    await expect(
+      loadReleaseReadiness(WORKING_ID, vi.fn().mockResolvedValue(response(200, body))),
+    ).rejects.toEqual(new ProjectVersionsApiError(502, "invalid_response"));
   });
 
   it("builds bounded immutable export URLs", () => {

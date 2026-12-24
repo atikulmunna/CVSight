@@ -26,11 +26,33 @@ export type ProjectVersion = {
   exportTypes: ProjectExportType[];
 };
 
+// The photos a release holds: all of the version's, except those left out at sign-off.
+export function releasedImageCount(version: ProjectVersion): number {
+  return version.imageCount - (version.reviewSignoff?.leftOutImageCount ?? 0);
+}
+
 export type WorkingVersionReview = {
   totalRiskItems: number;
   unresolvedCount: number;
   resolvedCount: number;
   unfinishedImageCount: number;
+};
+
+export type ReadinessSku = { id: string; name: string; boxes: number; previousBoxes: number };
+export type ReadinessSplit = { name: keyof SplitPercentages; images: number; boxes: number };
+
+// What a release of the version would hold if it were signed off now.
+export type ReleaseReadiness = {
+  images: { total: number; finished: number };
+  boxes: number;
+  productsWithoutSku: number;
+  minSkuBoxes: number;
+  skuCount: number;
+  scarceSkuCount: number;
+  // Fewest boxes first. The API lists a limited number.
+  skus: ReadinessSku[];
+  splits: ReadinessSplit[];
+  previous: { boxes: number; addedImages: number; removedImages: number } | null;
 };
 
 export class ProjectVersionsApiError extends Error {
@@ -92,6 +114,31 @@ export async function loadWorkingVersionReview(
     throw new ProjectVersionsApiError(502, "invalid_response");
   }
   return review;
+}
+
+export async function loadReleaseReadiness(
+  versionId: string,
+  fetcher: typeof fetch = fetch,
+): Promise<ReleaseReadiness> {
+  const response = await fetcher(
+    `/api/dataset-versions/${encodeURIComponent(uuid(versionId))}/readiness`,
+    { headers: { Accept: "application/json" } },
+  );
+  const body = await responseBody(response);
+  if (!response.ok) {
+    throw requestError(response.status, body);
+  }
+  const data = record(body);
+  const readiness = parseReadiness(data);
+  if (
+    data.dataset_version_id !== versionId ||
+    readiness.images.finished > readiness.images.total ||
+    readiness.scarceSkuCount > readiness.skuCount ||
+    readiness.skus.length > readiness.skuCount
+  ) {
+    throw new ProjectVersionsApiError(502, "invalid_response");
+  }
+  return readiness;
 }
 
 export async function createWorkingVersion(
@@ -192,6 +239,52 @@ function parseSignoff(value: unknown): VersionReviewSignoff {
   };
 }
 
+function parseReadiness(data: Record<string, unknown>): ReleaseReadiness {
+  const images = record(data.images);
+  const previous = data.previous === null ? null : record(data.previous);
+  return {
+    images: {
+      total: nonNegativeInteger(images.total),
+      finished: nonNegativeInteger(images.finished),
+    },
+    boxes: nonNegativeInteger(data.boxes),
+    productsWithoutSku: nonNegativeInteger(data.products_without_sku),
+    minSkuBoxes: nonNegativeInteger(data.min_sku_boxes),
+    skuCount: nonNegativeInteger(data.sku_count),
+    scarceSkuCount: nonNegativeInteger(data.scarce_sku_count),
+    skus: list(data.skus).map(parseReadinessSku),
+    splits: list(data.splits).map(parseReadinessSplit),
+    previous: previous && {
+      boxes: nonNegativeInteger(previous.boxes),
+      addedImages: nonNegativeInteger(previous.added_images),
+      removedImages: nonNegativeInteger(previous.removed_images),
+    },
+  };
+}
+
+function parseReadinessSku(value: unknown): ReadinessSku {
+  const sku = record(value);
+  return {
+    id: uuid(sku.sku_id),
+    name: requiredString(sku.name),
+    boxes: nonNegativeInteger(sku.boxes),
+    previousBoxes: nonNegativeInteger(sku.previous_boxes),
+  };
+}
+
+function parseReadinessSplit(value: unknown): ReadinessSplit {
+  const split = record(value);
+  const name = split.name;
+  if (name !== "train" && name !== "valid" && name !== "test") {
+    throw new ProjectVersionsApiError(502, "invalid_response");
+  }
+  return {
+    name,
+    images: nonNegativeInteger(split.images),
+    boxes: nonNegativeInteger(split.boxes),
+  };
+}
+
 function isVersionStatus(value: unknown): value is ProjectVersionStatus {
   return value === "working" || value === "released" || value === "frozen";
 }
@@ -216,6 +309,13 @@ function record(value: unknown): Record<string, unknown> {
     throw new ProjectVersionsApiError(502, "invalid_response");
   }
   return value as Record<string, unknown>;
+}
+
+function list(value: unknown): unknown[] {
+  if (!Array.isArray(value)) {
+    throw new ProjectVersionsApiError(502, "invalid_response");
+  }
+  return value;
 }
 
 function requiredString(value: unknown): string {

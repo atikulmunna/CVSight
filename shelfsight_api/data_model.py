@@ -7,11 +7,12 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import Connection, and_, func, insert, select, update
+from sqlalchemy import ColumnElement, Connection, and_, exists, func, insert, or_, select, update
 
 from shelfsight_api.models import (
     annotation_records,
     annotation_revisions,
+    dataset_review_signoffs,
     dataset_snapshot_annotations,
     dataset_snapshot_images,
     dataset_snapshot_sku_references,
@@ -308,6 +309,20 @@ def snapshot_dataset_version(
         .values(snapshot_at=captured_at)
     )
     return len(annotation_rows)
+
+
+def is_in_release() -> ColumnElement[bool]:
+    """Whether a snapshot image counts in its release.
+
+    Unfinished photos do not when the reviewer left them out at sign-off. Releases without
+    that choice hold every photo of their snapshot.
+    """
+    left_photos_out = exists().where(
+        dataset_review_signoffs.c.dataset_version_id
+        == dataset_snapshot_images.c.dataset_version_id,
+        dataset_review_signoffs.c.left_out_image_count > 0,
+    )
+    return or_(dataset_snapshot_images.c.status.in_(FINISHED_IMAGE_STATUSES), ~left_photos_out)
 
 
 def get_dataset_snapshot(

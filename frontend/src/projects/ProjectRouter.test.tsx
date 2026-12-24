@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ProjectRouter } from "./ProjectRouter";
+import { readinessResponse } from "./readinessFixture";
 
 const PROJECT_ID = "11111111-1111-4111-8111-111111111111";
 const VERSION_ID = "22222222-2222-4222-8222-222222222222";
@@ -634,6 +635,9 @@ describe("ProjectRouter", () => {
             unfinished_image_count: 1,
           }));
         }
+        if (url === `/api/dataset-versions/${VERSION_ID}/readiness`) {
+          return Promise.resolve(response(200, readinessResponse(VERSION_ID)));
+        }
         throw new Error(`unexpected request: ${url}`);
       }),
     );
@@ -651,6 +655,7 @@ describe("ProjectRouter", () => {
     expect(
       screen.getByText("10 of 12 risk items resolved. 1 photo is unfinished."),
     ).toBeInTheDocument();
+    expect(await screen.findByText(/^Since version 1: 2 photos added/)).toBeInTheDocument();
     expect(screen.getByText(/2 unfinished photos left out/)).toBeInTheDocument();
     expect(screen.getByText("22", { selector: ".release-version-facts strong" })).toBeInTheDocument();
     expect(screen.getByText(/reviewer:qa/)).toBeInTheDocument();
@@ -702,6 +707,9 @@ describe("ProjectRouter", () => {
             resolved_count: 0,
             unfinished_image_count: unfinishedPhotos,
           }));
+        }
+        if (url === `/api/dataset-versions/${VERSION_ID}/readiness`) {
+          return Promise.resolve(response(200, readinessResponse(VERSION_ID)));
         }
         throw new Error(`unexpected request: ${url}`);
       }),

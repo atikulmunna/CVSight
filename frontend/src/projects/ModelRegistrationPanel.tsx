@@ -12,7 +12,7 @@ import {
   type ModelEntry,
   type ModelEvaluation,
 } from "./modelsApi";
-import { loadProjectVersions, type ProjectVersion } from "./versionsApi";
+import { loadProjectVersions, releasedImageCount, type ProjectVersion } from "./versionsApi";
 
 type Stage =
   | { kind: "form" }
@@ -340,7 +340,7 @@ function releaseOptions(versions: ProjectVersion[]): Release[] {
     .filter((version) => version.status !== "working")
     .map((version) => ({
       id: version.id,
-      label: `Version ${numbers.get(version.id)} (${counted(version.imageCount, "photo")})`,
+      label: `Version ${numbers.get(version.id)} (${counted(releasedImageCount(version), "photo")})`,
     }));
 }
 

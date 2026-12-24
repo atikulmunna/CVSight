@@ -30,7 +30,7 @@ function version(id: string, status: "working" | "released") {
             signed_at: "2026-09-21T08:00:00Z",
             reviewed_annotation_count: 10,
             risk_item_count: 1,
-            left_out_image_count: 0,
+            left_out_image_count: 2,
             snapshot_content_sha256: "d".repeat(64),
           }
         : null,
@@ -126,7 +126,7 @@ describe("model registration panel", () => {
 
     expect(await screen.findByDisplayValue("http://host.docker.internal:8091")).toBeInTheDocument();
     // Versions come newest first and are numbered oldest first; the working one is left out.
-    expect(screen.getByRole("option", { name: "Version 1 (42 photos)" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Version 1 (40 photos)" })).toBeInTheDocument();
     expect(screen.queryByRole("option", { name: /Version 2/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Run evaluation" }));
 

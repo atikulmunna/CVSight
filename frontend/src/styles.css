@@ -1715,6 +1715,89 @@ code {
   font-weight: 600;
 }
 
+.release-readiness {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.release-readiness h4 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.release-readiness h5 {
+  margin: 18px 0 0;
+  font-size: 14px;
+}
+
+.release-readiness .working-version-facts {
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  margin-top: 12px;
+}
+
+.release-readiness .working-version-facts > div {
+  align-content: start;
+}
+
+.release-readiness p:not(.release-review-warning) {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.release-readiness .working-version-facts + p:not(.release-review-warning) {
+  margin-top: 12px;
+}
+
+.release-readiness-failed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+  font-size: 14px;
+}
+
+.release-readiness-skus {
+  margin-top: 18px;
+}
+
+.release-readiness-skus summary {
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.release-readiness-skus > div {
+  max-height: 320px;
+  margin-top: 8px;
+  overflow: auto;
+}
+
+.release-readiness-skus table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.release-readiness-skus th,
+.release-readiness-skus td {
+  padding: 8px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+}
+
+.release-readiness-skus tbody th {
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+.release-readiness-skus .version-status {
+  margin-left: 8px;
+  white-space: nowrap;
+}
+
 .working-version-review {
   display: flex;
   align-items: center;

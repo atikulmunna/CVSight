@@ -9,10 +9,13 @@ import { DatasetExportForm } from "./DatasetExportForm";
 import { projectPath } from "./paths";
 import { ProjectBand } from "./ProjectBand";
 import { ProjectsHeader } from "./ProjectsHeader";
+import { ReleaseReadiness } from "./ReleaseReadiness";
+import { VersionFact } from "./VersionFact";
 import {
   createWorkingVersion,
   loadProjectVersions,
   loadWorkingVersionReview,
+  releasedImageCount,
   versionExportUrl,
   type ProjectVersion,
   type WorkingVersionReview,
@@ -196,6 +199,10 @@ function VersionsContent({
                 value={reviewStatusLabel(view.review, view.reviewAvailable)}
               />
             </div>
+            <ReleaseReadiness
+              versionId={working.id}
+              previousNumber={versionNumbers.get(working.parentVersionId ?? "") ?? null}
+            />
             <div className="working-version-review">
               <p>{reviewStatusDetail(view.review, view.reviewAvailable)}</p>
               <Link className="button-link" href={projectPath(view.project.id, "review")}>Open Review QA</Link>
@@ -266,7 +273,7 @@ function ReleaseCard({ version, number }: { version: ProjectVersion; number: num
       </div>
       <div className="release-version-facts">
         <VersionFact label="Captured" value={formatDate(version.snapshotAt!)} />
-        <VersionFact label="Images" value={String(version.imageCount - leftOut)} />
+        <VersionFact label="Images" value={String(releasedImageCount(version))} />
         <VersionFact
           label="QA sign-off"
           value={signed ? `${signed.signedBy} · ${formatDate(signed.signedAt)}` : "Not recorded"}
@@ -294,15 +301,6 @@ function ReleaseCard({ version, number }: { version: ProjectVersion; number: num
       </div>
       <DatasetExportForm versionId={version.id} generated={version.exportTypes} />
     </article>
-  );
-}
-
-function VersionFact({ label, value }: { label: string; value: string }) {
-  return (
-    <div>
-      <span>{label}</span>
-      <strong>{value}</strong>
-    </div>
   );
 }
 

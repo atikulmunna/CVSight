@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import Connection, Select, and_, func, insert, literal, select
 from sqlalchemy.sql.selectable import Subquery
 
-from shelfsight_api.data_model import FINISHED_IMAGE_STATUSES
+from shelfsight_api.data_model import FINISHED_IMAGE_STATUSES, is_in_release
 from shelfsight_api.export_service import ExportType
 from shelfsight_api.models import (
     annotation_records,
@@ -294,8 +294,8 @@ def get_dataset_version_progress(
         raise DatasetVersionProgressNotFoundError("dataset version does not exist")
 
     frozen = version["snapshot_at"] is not None
-    image_rows = _progress_images(dataset_version_id, frozen)
-    annotation_rows = _progress_annotations(dataset_version_id, frozen)
+    image_rows = version_image_rows(dataset_version_id, frozen)
+    annotation_rows = version_annotation_rows(dataset_version_id, frozen)
 
     image_counts = connection.execute(
         select(
@@ -368,29 +368,40 @@ def get_dataset_version_progress(
     }
 
 
-def _progress_images(dataset_version_id: UUID, frozen: bool) -> Subquery:
+def version_image_rows(dataset_version_id: UUID, frozen: bool) -> Subquery:
     if frozen:
         return (
             select(
                 dataset_snapshot_images.c.image_id,
                 dataset_snapshot_images.c.status,
+                dataset_snapshot_images.c.content_sha256,
+                dataset_snapshot_images.c.capture_metadata,
             )
-            .where(dataset_snapshot_images.c.dataset_version_id == dataset_version_id)
+            .where(
+                dataset_snapshot_images.c.dataset_version_id == dataset_version_id,
+                is_in_release(),
+            )
             .subquery()
         )
     return (
-        select(dataset_version_images.c.image_id, images.c.status)
+        select(
+            dataset_version_images.c.image_id,
+            images.c.status,
+            images.c.content_sha256,
+            images.c.capture_metadata,
+        )
         .join(images, images.c.id == dataset_version_images.c.image_id)
         .where(dataset_version_images.c.dataset_version_id == dataset_version_id)
         .subquery()
     )
 
 
-def _progress_annotations(dataset_version_id: UUID, frozen: bool) -> Subquery:
+def version_annotation_rows(dataset_version_id: UUID, frozen: bool) -> Subquery:
     if frozen:
         return (
             select(
                 dataset_snapshot_annotations.c.annotation_id,
+                dataset_snapshot_annotations.c.image_id,
                 dataset_snapshot_annotations.c.class_type,
                 dataset_snapshot_annotations.c.sku_id,
                 dataset_snapshot_annotations.c.lifecycle_state,
@@ -398,7 +409,15 @@ def _progress_annotations(dataset_version_id: UUID, frozen: bool) -> Subquery:
                 dataset_snapshot_skus.c.is_unknown.label("sku_is_unknown"),
             )
             .select_from(
-                dataset_snapshot_annotations.outerjoin(
+                dataset_snapshot_annotations.join(
+                    dataset_snapshot_images,
+                    and_(
+                        dataset_snapshot_images.c.dataset_version_id
+                        == dataset_snapshot_annotations.c.dataset_version_id,
+                        dataset_snapshot_images.c.image_id
+                        == dataset_snapshot_annotations.c.image_id,
+                    ),
+                ).outerjoin(
                     dataset_snapshot_skus,
                     and_(
                         dataset_snapshot_skus.c.dataset_version_id
@@ -409,14 +428,15 @@ def _progress_annotations(dataset_version_id: UUID, frozen: bool) -> Subquery:
                 )
             )
             .where(
-                dataset_snapshot_annotations.c.dataset_version_id
-                == dataset_version_id
+                dataset_snapshot_annotations.c.dataset_version_id == dataset_version_id,
+                is_in_release(),
             )
             .subquery()
         )
     return (
         select(
             annotation_records.c.id.label("annotation_id"),
+            annotation_records.c.image_id,
             annotation_revisions.c.class_type,
             annotation_revisions.c.sku_id,
             annotation_revisions.c.lifecycle_state,

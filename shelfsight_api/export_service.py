@@ -19,7 +19,7 @@ from zipfile import BadZipFile, ZipFile
 from PIL import Image
 from sqlalchemy import Connection, select
 
-from shelfsight_api.data_model import FINISHED_IMAGE_STATUSES
+from shelfsight_api.data_model import is_in_release
 from shelfsight_api.dataset_formats import ExportBox, ExportImage, write_dataset
 from shelfsight_api.export_archive import StoredEntries
 from shelfsight_api.export_split import (
@@ -189,7 +189,7 @@ def write_dataset_export(
                 _export_polygon(row),
             )
         )
-    splits = assign_splits([_split_candidate(image) for image in snapshot.images], ratios)
+    splits = assign_splits([split_candidate(image) for image in snapshot.images], ratios)
     images = [
         ExportImage(
             file_name=f"{image['id']}.{_image_extension(image)}",
@@ -246,13 +246,13 @@ def _box_class_names(
             training_ids[str(row["annotation_id"])] = _recognition_label(sku_id, catalog)[
                 "training_sku_id"
             ]
-    sku_names = _unique_sku_names({sku for sku in training_ids.values() if sku}, catalog)
+    sku_names = unique_sku_names({sku for sku in training_ids.values() if sku}, catalog)
     for annotation_id, training_id in training_ids.items():
         names[annotation_id] = sku_names[training_id] if training_id else UNKNOWN_SKU_CLASS
     return names
 
 
-def _unique_sku_names(
+def unique_sku_names(
     sku_ids: set[str], catalog: Mapping[UUID, dict[str, Any]]
 ) -> dict[str, str]:
     """Class names for the SKUs in an export. Only SKUs that share a name within the
@@ -278,7 +278,7 @@ def _class_order(present: set[str], class_mode: ClassMode) -> list[str]:
     return skus + [name for name in trailing if name in present]
 
 
-def _split_candidate(image: Mapping[str, Any]) -> SplitCandidate:
+def split_candidate(image: Mapping[str, Any]) -> SplitCandidate:
     metadata = _evaluation_metadata(image)
     recorded = normalize_split(metadata.get("split")) or normalize_split(
         _provided_metadata(image).get("source_split")
@@ -465,13 +465,11 @@ def load_snapshot(
             dataset_snapshot_images.c.canonical_height,
             dataset_snapshot_images.c.capture_metadata,
         )
-        .where(dataset_snapshot_images.c.dataset_version_id == dataset_version_id)
+        .where(
+            dataset_snapshot_images.c.dataset_version_id == dataset_version_id, is_in_release()
+        )
         .order_by(dataset_snapshot_images.c.image_id)
     )
-    if left_out_image_count:
-        image_query = image_query.where(
-            dataset_snapshot_images.c.status.in_(FINISHED_IMAGE_STATUSES)
-        )
     image_rows = [dict(row) for row in connection.execute(image_query).mappings()]
     image_ids = {row["id"] for row in image_rows}
     annotation_rows = connection.execute(
@@ -587,6 +585,12 @@ def _recognition_sample(
         "label": label,
         "trainable": label["trainable"],
     }
+
+
+def training_sku_id(sku_id: UUID | None, catalog: Mapping[UUID, dict[str, Any]]) -> UUID | None:
+    """The SKU a model learns from a box, or None for an unassigned, Unknown or deprecated one."""
+    training_id = _recognition_label(sku_id, catalog)["training_sku_id"]
+    return UUID(training_id) if training_id else None
 
 
 def _recognition_label(

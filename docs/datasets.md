@@ -97,7 +97,7 @@ The summary reports box decisions, known, Unknown, and unassigned accepted produ
 identities, finished images, and flagged annotations. As for sign-off, an image is
 finished once it is marked reviewed or was imported with verified labels. Open versions
 use current annotation revisions. Frozen versions use their immutable snapshot, so later
-edits cannot change released progress.
+edits cannot change released progress, and they skip photos left out at sign-off.
 
 ## Project versions and releases
 
@@ -109,14 +109,30 @@ http://127.0.0.1:5173/projects/{project_id}/versions
 
 The page separates the current working version from immutable releases. It shows the
 current review queue status, reviewer sign-off for each release, how many unfinished
-photos the reviewer left out, and deterministic detection and recognition downloads. A frozen snapshot created outside Review QA is
-shown separately and is never presented as reviewer-approved.
+photos the reviewer left out, and deterministic detection and recognition downloads. A
+frozen snapshot created outside Review QA is shown separately and is never presented as
+reviewer-approved.
+
+**Release readiness** on the working version shows what a release would hold if it were
+signed off now, so gaps can be filled first. Like a release, it counts only finished
+photos and accepted boxes:
+
+- finished photos out of all photos, and accepted boxes;
+- SKUs with fewer than 20 boxes, a starting point set by `MIN_SKU_BOXES` in
+  `shelfsight_api/release_readiness.py`, and the boxes of every SKU, fewest first (up to
+  500 SKUs);
+- accepted products that are unassigned, Unknown, or of a deprecated SKU, which teach a
+  model no SKU;
+- photos and boxes per split at the default 70/20/10, with a warning for an empty split;
+- photos added, photos no longer finished, and boxes compared with the release before.
+  Boxes of a SKU that was merged since then count for the SKU it was merged into.
 
 Project and version routes:
 
 - `GET /api/datasets` lists every project with its open and latest version and image count.
 - `GET /api/datasets/{dataset_id}` returns one project summary, or 404 when it does not exist.
 - `GET /api/datasets/{dataset_id}/versions` lists working and immutable versions.
+- `GET /api/dataset-versions/{version_id}/readiness` returns the release readiness counts.
 - `POST /api/datasets/{dataset_id}/versions` starts the next owner-only working version.
 
 Starting the next working version is allowed only when no open version exists. It uses
@@ -142,10 +158,10 @@ The server builds each ZIP in its temporary folder and deletes it when the downl
 or is cancelled. The files that go into the ZIP are kept there too while it is built, so
 allow free space for about twice the size of the ZIP.
 
-Photos that a reviewer left out at sign-off, and their boxes, are in no export and not
-in a model evaluation of that release. `manifest.json` then counts them as
-`left_out_images`. Releases signed before photos could be left out, and versions frozen
-through the snapshot route, still export every photo.
+Photos that a reviewer left out at sign-off, and their boxes, are in no export, not in
+Analytics, and not in a model evaluation of that release. `manifest.json` then counts
+them as `left_out_images`. Releases signed before photos could be left out, and versions
+frozen through the snapshot route, still export every photo.
 
 The detection artifact contains canonical images and `annotations.coco.json`. It uses
 fixed category IDs: product `1`, gap `2`, and shelf label `3`. Product detection is
