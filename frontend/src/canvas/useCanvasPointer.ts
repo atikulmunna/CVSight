@@ -49,7 +49,7 @@ type DrawStart = {
   classType: DrawnClass;
   id: string;
   imageIndex: number;
-  shelfRow: number;
+  shelfRow: number | null;
   x: number;
   y: number;
 };

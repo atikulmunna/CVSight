@@ -9,6 +9,21 @@ afterEach(() => {
 });
 
 describe("PropagationWorkspace", () => {
+  it("names seeds by their place and leaves deleted boxes off the photo", () => {
+    const deleted = { ...SEED, id: "deleted-local", x: 0, lifecycleState: "rejected" as const };
+    render(
+      <PropagationWorkspace
+        fixture={FIXTURE}
+        annotations={[deleted, ...FIXTURE.annotations]}
+        onAnnotationsChange={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("option", { name: /^Seed SKU · Row \d+, #1$/ })).toBeInTheDocument();
+    expect(document.querySelector('[data-annotation-id="seed-local"]')).not.toBeNull();
+    expect(document.querySelector('[data-annotation-id="deleted-local"]')).toBeNull();
+  });
+
   it("shows truthful counts and requires a crop click before confirmation", async () => {
     const fetcher = vi
       .fn()

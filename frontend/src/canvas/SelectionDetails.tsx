@@ -1,5 +1,5 @@
 import type { AnnotationBox, AnnotationClass, CanvasFixture } from "./model";
-import { overlayCue, skuLabel } from "./model";
+import { skuLabel } from "./model";
 import { cropStyle } from "./crop";
 
 export function SelectionDetails({
@@ -75,10 +75,8 @@ export function SelectionDetails({
           </dd>
         </div>
         <div>
-          <dt>Workflow</dt>
-          <dd>
-            {box.state}, {overlayCue(box)} cue
-          </dd>
+          <dt>State</dt>
+          <dd className="box-state">{box.state}</dd>
         </div>
         <div>
           <dt>Class</dt>

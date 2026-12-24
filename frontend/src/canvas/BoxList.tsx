@@ -11,6 +11,7 @@ const OVERSCAN = 5;
 export function BoxList({
   title,
   boxes,
+  positions,
   totalCount,
   selectedIds,
   focusedId,
@@ -21,6 +22,8 @@ export function BoxList({
 }: {
   title: string;
   boxes: AnnotationBox[];
+  // Each box's shelf row and place, by box id.
+  positions: ReadonlyMap<string, string>;
   totalCount: number;
   selectedIds: ReadonlySet<string>;
   // The box the list keeps scrolled into view.
@@ -42,9 +45,11 @@ export function BoxList({
       return boxes;
     }
     return boxes.filter((box) =>
-      `${box.id} ${box.sku} ${box.state} ${box.classType}`.toLowerCase().includes(query),
+      `${positions.get(box.id)} ${box.id} ${box.sku} ${box.state} ${box.classType}`
+        .toLowerCase()
+        .includes(query),
     );
-  }, [boxes, search]);
+  }, [boxes, positions, search]);
 
   useEffect(() => {
     const measure = () => setViewportHeight(listRef.current?.clientHeight || 900);
@@ -88,7 +93,7 @@ export function BoxList({
         <input
           type="search"
           value={search}
-          placeholder="SKU, class, state, or ID"
+          placeholder="SKU, class, state, or row"
           onChange={(event) => setSearch(event.target.value)}
         />
       </label>
@@ -141,8 +146,8 @@ export function BoxList({
               </span>
               <span className="box-copy">
                 <strong>{skuLabel(box)}</strong>
-                <span>
-                  {box.id} · {box.classType.replace("_", " ")}
+                <span title={box.id}>
+                  {positions.get(box.id)} · {box.classType.replace("_", " ")}
                 </span>
               </span>
               <span className="box-confidence">

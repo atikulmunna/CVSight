@@ -151,7 +151,7 @@ describe("CatalogWorkspace", () => {
       },
     });
     expect(await screen.findByText("Reference image added")).toBeInTheDocument();
-    expect(screen.getByText("1 images")).toBeInTheDocument();
+    expect(screen.getByText("1 image")).toBeInTheDocument();
 
     fireEvent.change(screen.getByPlaceholderText("Search target SKU"), {
       target: { value: "canonical" },

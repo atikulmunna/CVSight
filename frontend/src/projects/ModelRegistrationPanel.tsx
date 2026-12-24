@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 
+import { counted } from "../counted";
 import { formatMetric, metricLabel } from "./modelMetrics";
 import {
   loadEvaluationDefaults,
@@ -339,7 +340,7 @@ function releaseOptions(versions: ProjectVersion[]): Release[] {
     .filter((version) => version.status !== "working")
     .map((version) => ({
       id: version.id,
-      label: `Version ${numbers.get(version.id)} (${version.imageCount} photos)`,
+      label: `Version ${numbers.get(version.id)} (${counted(version.imageCount, "photo")})`,
     }));
 }
 

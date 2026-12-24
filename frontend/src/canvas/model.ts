@@ -73,7 +73,7 @@ export function spatialReadingOrder(annotations: AnnotationBox[]): AnnotationBox
 // shelf rows win; without them, boxes whose centres sit at about the same height share a
 // row.
 export function readingRows(annotations: AnnotationBox[]): AnnotationBox[][] {
-  if (annotations.some((box) => box.shelfRow !== null)) {
+  if (hasRecordedRows(annotations)) {
     const byRow = new Map<number, AnnotationBox[]>();
     for (const box of annotations) {
       const key = box.shelfRow ?? Number.MAX_SAFE_INTEGER;
@@ -118,6 +118,33 @@ export function readingRows(annotations: AnnotationBox[]): AnnotationBox[][] {
   return rows
     .sort((left, right) => left.center - right.center)
     .map((row) => row.boxes.sort(horizontalOrder));
+}
+
+// One row shared by every box tells no shelves apart. Boxes drawn on a photo without rows
+// used to be saved that way, as row 0 whatever their shelf.
+function hasRecordedRows(annotations: AnnotationBox[]): boolean {
+  const rows = annotations.map((box) => box.shelfRow).filter((row) => row !== null);
+  return new Set(rows).size > 1;
+}
+
+// What people call each box on the photo: its shelf row and its place in that row, counted
+// from 1. A recorded row keeps the number the Shelf row field shows. Price labels hang
+// between the shelves, so they are counted apart from the facings.
+export function boxPositions(annotations: AnnotationBox[]): Map<string, string> {
+  const active = annotations.filter((box) => box.lifecycleState !== "rejected");
+  const facings = active.filter((box) => box.classType !== "shelf_label");
+  const labels = active.filter((box) => box.classType === "shelf_label");
+  return new Map([...positionsInRows(facings), ...positionsInRows(labels)]);
+}
+
+function positionsInRows(boxes: AnnotationBox[]): Array<[string, string]> {
+  const recorded = hasRecordedRows(boxes);
+  return readingRows(boxes).flatMap((row, rowIndex) =>
+    row.map((box, index): [string, string] => {
+      const number = recorded ? box.shelfRow : rowIndex + 1;
+      return [box.id, `${number === null ? "No row" : `Row ${number}`}, #${index + 1}`];
+    }),
+  );
 }
 
 // Proposals still to decide come first, least confident first, so a reviewer meets the
@@ -413,15 +440,15 @@ export function skuLabel(box: AnnotationBox): string {
 }
 
 // The shelf row of the box whose center is nearest to a height in the scene, so a new
-// box lands in the row it was drawn on.
-export function nearestShelfRow(annotations: AnnotationBox[], y: number): number {
+// box lands in the row it was drawn on. Without recorded rows it stays automatic.
+export function nearestShelfRow(annotations: AnnotationBox[], y: number): number | null {
   const rowCandidates = annotations.filter((box) => box.shelfRow !== null);
   if (rowCandidates.length === 0) {
-    return 0;
+    return null;
   }
   return rowCandidates.reduce((closest, box) =>
     Math.abs(box.y + box.height / 2 - y) < Math.abs(closest.y + closest.height / 2 - y)
       ? box
       : closest,
-  ).shelfRow!;
+  ).shelfRow;
 }
