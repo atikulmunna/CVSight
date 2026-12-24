@@ -17,6 +17,7 @@ import {
   unsavedSteps,
   type BoxChange,
   type EditHistory,
+  type EditStep,
 } from "./history";
 import {
   parseCanvasFixture,
@@ -112,7 +113,9 @@ export function useAnnotationAutosave(fixture: CanvasFixture) {
           JSON.stringify({
             version: 1,
             annotations: nextAnnotations.map(storedBox),
-            pending: [...pending, ...unsent].map(({ id, intent }) => ({ id, intent })),
+            pending: [...pending, ...unsent].map(({ id, intent, box }) =>
+              intent === "create" ? { id, intent, box: storedBox(box) } : { id, intent },
+            ),
           }),
         );
         return true;
@@ -617,13 +620,15 @@ function restoreWorkspace(fixture: CanvasFixture): {
     if (stored.version !== 1 || !Array.isArray(stored.annotations)) {
       throw new Error("invalid draft");
     }
-    const draft = parseCanvasFixture({
-      name: fixture.name,
-      image: { width: fixture.width, height: fixture.height },
-      images: fixture.images,
-      boxes: stored.annotations,
-    }).annotations;
-    const pending = restorePending(stored.pending, draft);
+    const parseBoxes = (boxes: unknown[]) =>
+      parseCanvasFixture({
+        name: fixture.name,
+        image: { width: fixture.width, height: fixture.height },
+        images: fixture.images,
+        boxes,
+      }).annotations;
+    const draft = parseBoxes(stored.annotations);
+    const pending = restorePending(stored.pending, draft, parseBoxes);
     const merged = mergeDraft(
       fixture.annotations,
       draft,
@@ -635,10 +640,14 @@ function restoreWorkspace(fixture: CanvasFixture): {
   }
 }
 
-function restorePending(stored: unknown, draft: AnnotationBox[]): PendingEdit[] {
+function restorePending(
+  stored: unknown,
+  draft: AnnotationBox[],
+  parseBoxes: (boxes: unknown[]) => AnnotationBox[],
+): PendingEdit[] {
   const pending: PendingEdit[] = [];
   for (const item of Array.isArray(stored) ? stored : []) {
-    const { id, intent } = (item ?? {}) as Record<string, unknown>;
+    const { id, intent, box: sent } = (item ?? {}) as Record<string, unknown>;
     const box = draft.find((candidate) => candidate.id === id);
     if (!box || !isEditIntent(intent)) {
       continue;
@@ -646,12 +655,23 @@ function restorePending(stored: unknown, draft: AnnotationBox[]): PendingEdit[] 
     if (box.serverId !== null) {
       pending.push({ id: box.id, intent, box });
     } else if (!pending.some((edit) => edit.id === box.id)) {
-      // The draft keeps only the final box, so work out the steps again. A create with
-      // later decisions in it would not match the one the server may already have.
-      pending.push(...unsavedSteps(null, box).map((step) => ({ id: box.id, ...step })));
+      pending.push(
+        ...newBoxSteps(sent ? parseBoxes([sent])[0]! : null, box).map((step) => ({
+          id: box.id,
+          ...step,
+        })),
+      );
     }
   }
   return pending;
+}
+
+// The server may have the box even if its answer never came, so the create goes out as it
+// was first sent, and the later changes follow. Older drafts did not keep that first box.
+function newBoxSteps(sent: AnnotationBox | null, box: AnnotationBox): EditStep[] {
+  return sent
+    ? [{ intent: "create", box: sent }, ...unsavedSteps(sent, box)]
+    : unsavedSteps(null, box);
 }
 
 // The freshly loaded server copy wins unless the draft holds something the server does

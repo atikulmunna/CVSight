@@ -176,23 +176,48 @@ describe("useAnnotationAutosave", () => {
     expect(result.current.status).toBe("saved");
   });
 
-  it("saves a new box that was named before a reload lost its answer", async () => {
+  it.each<[string, Partial<AnnotationBox>, (autosave: Autosave) => void, Partial<ServerBox>]>([
+    [
+      "named",
+      {},
+      (autosave) => {
+        autosave.edit(NEW_BOX, "accept", acceptBox);
+        name(autosave, NEW_BOX, ACTIVE_SKU);
+      },
+      { review_state: "accepted", sku_id: ACTIVE_SKU },
+    ],
+    [
+      "named and deleted",
+      {},
+      (autosave) => {
+        autosave.edit(NEW_BOX, "accept", acceptBox);
+        name(autosave, NEW_BOX, ACTIVE_SKU);
+        autosave.edit(NEW_BOX, "reject", rejectBox);
+      },
+      { lifecycle_state: "rejected" },
+    ],
+    [
+      "copied with its SKU and accepted",
+      { skuId: ACTIVE_SKU, sku: "Cola" },
+      (autosave) => autosave.edit(NEW_BOX, "accept", acceptBox),
+      { review_state: "accepted", sku_id: ACTIVE_SKU },
+    ],
+    ["moved", {}, (autosave) => moveTo(autosave, NEW_BOX, 77), { x: 77 }],
+  ])("saves a new box that was %s before a reload lost its answer", async (_, drawn, change, saved) => {
     const first = openPhoto();
-    act(() => {
-      first.result.current.add(newBox({ id: NEW_BOX }));
-      first.result.current.edit(NEW_BOX, "accept", acceptBox);
-      name(first.result.current, NEW_BOX, ACTIVE_SKU);
-    });
+    act(() => first.result.current.add(newBox({ id: NEW_BOX, ...drawn })));
     server.loseNextAnswer = true;
     await act(() => first.result.current.flush());
+    act(() => change(first.result.current));
     first.unmount();
 
     const { result } = openPhoto();
     await act(() => result.current.flush());
 
+    expect(result.current.conflict).toBeNull();
     expect(result.current.status).toBe("saved");
     expect(server.boxIds()).toHaveLength(3);
-    expect(server.box(NEW_BOX)).toMatchObject({ review_state: "accepted", sku_id: ACTIVE_SKU });
+    expect(server.box(NEW_BOX)).toMatchObject(saved);
   });
 
   it("settles quietly when two tabs saved the same new box", async () => {
@@ -217,9 +242,10 @@ describe("useAnnotationAutosave", () => {
     act(() => result.current.add(newBox({ id: NEW_BOX, x: 5 })));
     server.loseNextAnswer = true;
     await act(() => result.current.flush());
-    // The draft of a second tab holds the box as this tab moved it before saving.
+    // Another tab corrected the box before it sent it for the first time.
     const draft = JSON.parse(localStorage.getItem(localStorage.key(0)!)!);
     draft.annotations.at(-1).x = 60;
+    draft.pending[0].box.x = 60;
     localStorage.setItem(localStorage.key(0)!, JSON.stringify(draft));
     const second = openPhoto().result;
 

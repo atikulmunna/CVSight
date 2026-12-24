@@ -209,7 +209,6 @@ export function AnnotationWorkspace({
     select: setSelectedId,
     viewportRef,
   });
-  const duplicateCounterRef = useRef(0);
   const {
     pendingPoint: smartBoxPoint,
     message: smartBoxMessage,
@@ -502,10 +501,7 @@ export function AnnotationWorkspace({
       return;
     }
     addBoxes(
-      selectedBoxes.map((box) => {
-        duplicateCounterRef.current += 1;
-        return duplicateBox(box, `${box.id}-copy-${duplicateCounterRef.current}`, fixture);
-      }),
+      selectedBoxes.map((box) => duplicateBox(box, newBoxId(), fixture)),
     );
   }
 

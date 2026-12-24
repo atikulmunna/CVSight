@@ -3,6 +3,7 @@ import { useLayoutEffect } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AnnotationWorkspace } from "./AnnotationWorkspace";
+import { isUuid } from "./liveFixture";
 import { DEMO_FIXTURE } from "./demoFixture";
 
 afterEach(() => {
@@ -543,7 +544,8 @@ describe("AnnotationWorkspace", () => {
 
     fireEvent.keyDown(viewport, { key: "d" });
     expect(container.querySelectorAll(".annotation")).toHaveLength(4);
-    expect(selected()?.getAttribute("data-annotation-id")).toContain("-copy-1");
+    // Only a box with a UUID is safe to send twice after a lost answer.
+    expect(isUuid(selected()!.getAttribute("data-annotation-id")!)).toBe(true);
 
     fireEvent.keyDown(viewport, { key: "r" });
     expect(container.querySelectorAll(".annotation")).toHaveLength(3);
