@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import App from "../App";
 import type { AuthSession } from "../auth/api";
+import { JobsPage } from "../jobs/JobsPage";
 import { workspaceAllowed, type Workspace } from "../workspace";
-import { NEW_PROJECT_PATH } from "./paths";
+import { JOBS_PATH, NEW_PROJECT_PATH } from "./paths";
 import { ProjectImagesPage } from "./ProjectImagesPage";
 import { ProjectModelsPage } from "./ProjectModelsPage";
 import { ProjectOverviewPage } from "./ProjectOverviewPage";
@@ -29,6 +30,11 @@ export function ProjectRouter({ currentUser, onLogout }: ProjectRouterProps) {
   const parameters = location.searchParams;
   if (["image", "version", "fixture", "benchmark"].some((key) => parameters.has(key))) {
     return <App currentUser={currentUser} onLogout={onLogout} />;
+  }
+
+  const ownerPage = ownerPageFor(location.pathname, { currentUser, onLogout });
+  if (ownerPage) {
+    return ownerPage;
   }
 
   const creating =
@@ -66,28 +72,6 @@ export function ProjectRouter({ currentUser, onLogout }: ProjectRouterProps) {
     );
   }
 
-  if (versionsProjectId && currentUser.role === "owner") {
-    return (
-      <ProjectVersionsPage
-        key={versionsProjectId}
-        projectId={versionsProjectId}
-        currentUser={currentUser}
-        onLogout={onLogout}
-      />
-    );
-  }
-
-  if (modelsProjectId && currentUser.role === "owner") {
-    return (
-      <ProjectModelsPage
-        key={modelsProjectId}
-        projectId={modelsProjectId}
-        currentUser={currentUser}
-        onLogout={onLogout}
-      />
-    );
-  }
-
   if (overviewProjectId) {
     return (
       <ProjectOverviewPage
@@ -106,6 +90,26 @@ export function ProjectRouter({ currentUser, onLogout }: ProjectRouterProps) {
       onLogout={onLogout}
     />
   );
+}
+
+function ownerPageFor(pathname: string, session: ProjectRouterProps): ReactNode {
+  if (session.currentUser.role !== "owner") {
+    return null;
+  }
+  if (pathname === JOBS_PATH) {
+    return <JobsPage {...session} />;
+  }
+  const versionsProjectId = projectVersionsIdFromPath(pathname);
+  if (versionsProjectId) {
+    return (
+      <ProjectVersionsPage key={versionsProjectId} projectId={versionsProjectId} {...session} />
+    );
+  }
+  const modelsProjectId = projectModelsIdFromPath(pathname);
+  if (modelsProjectId) {
+    return <ProjectModelsPage key={modelsProjectId} projectId={modelsProjectId} {...session} />;
+  }
+  return null;
 }
 
 type ProjectWorkspaceRoute = {
