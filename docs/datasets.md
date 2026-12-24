@@ -107,8 +107,8 @@ http://127.0.0.1:5173/projects/{project_id}/versions
 ```
 
 The page separates the current working version from immutable releases. It shows the
-current review queue status, reviewer sign-off for each release, and deterministic
-detection and recognition downloads. A frozen snapshot created outside Review QA is
+current review queue status, reviewer sign-off for each release, how many unfinished
+photos the reviewer left out, and deterministic detection and recognition downloads. A frozen snapshot created outside Review QA is
 shown separately and is never presented as reviewer-approved.
 
 Project and version routes:
@@ -136,6 +136,11 @@ Only immutable, snapshotted dataset versions can be exported:
 Every route returns a deterministic ZIP file with `manifest.json`. The manifest records
 the dataset and version identifiers, snapshot timestamp, artifact schema, export
 policies, counts, and SHA-256 checksum and byte size for every payload file.
+
+Photos that a reviewer left out at sign-off, and their boxes, are in no export and not
+in a model evaluation of that release. `manifest.json` then counts them as
+`left_out_images`. Releases signed before photos could be left out, and versions frozen
+through the snapshot route, still export every photo.
 
 The detection artifact contains canonical images and `annotations.coco.json`. It uses
 fixed category IDs: product `1`, gap `2`, and shelf label `3`. Product detection is

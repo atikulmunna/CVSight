@@ -12,12 +12,15 @@ import {
   type ReviewQueue,
 } from "./api";
 import { SkuLineupPanel } from "./SkuLineupPanel";
+import { UnfinishedPhotos } from "./UnfinishedPhotos";
 
 type ReviewWorkspaceProps = {
   datasetVersionId: string | null;
+  // Links the unfinished photos to their project; a bare version URL has none.
+  datasetId?: string | null;
 };
 
-export function ReviewWorkspace({ datasetVersionId }: ReviewWorkspaceProps) {
+export function ReviewWorkspace({ datasetVersionId, datasetId = null }: ReviewWorkspaceProps) {
   const [queue, setQueue] = useState<ReviewQueue | null>(null);
   const [selected, setSelected] = useState<ReviewItem | null>(null);
   const [fixture, setFixture] = useState<CanvasFixture | null>(null);
@@ -111,17 +114,17 @@ export function ReviewWorkspace({ datasetVersionId }: ReviewWorkspaceProps) {
     }
   }
 
-  async function signOff() {
+  async function signOff(leftOutImageCount = 0) {
     if (!datasetVersionId || !queue || queue.unresolvedCount > 0) {
       return;
     }
     try {
       setBusy(true);
-      await signOffReview(datasetVersionId);
+      await signOffReview(datasetVersionId, leftOutImageCount);
       await refreshQueue();
-    } catch {
-      setError("Snapshot sign-off failed");
-      setBusy(false);
+    } catch (requestError) {
+      await refreshQueue();
+      setError(signOffErrorMessage(requestError));
     }
   }
 
@@ -155,12 +158,22 @@ export function ReviewWorkspace({ datasetVersionId }: ReviewWorkspaceProps) {
             type="button"
             className="primary-action"
             onClick={() => void signOff()}
-            disabled={busy || !queue || queue.unresolvedCount > 0 || queue.status === "signed"}
+            disabled={busy || !readyForSignOff(queue)}
           >
             {queue?.status === "signed" ? "Snapshot signed" : "Sign off snapshot"}
           </button>
         </div>
         {error && <p className="review-error">{error}</p>}
+        {queue && queue.unfinishedImageCount > 0 && (
+          <UnfinishedPhotos
+            // A new count needs a new confirmation.
+            key={queue.unfinishedImageCount}
+            queue={queue}
+            datasetId={datasetId}
+            busy={busy}
+            onLeaveOut={() => void signOff(queue.unfinishedImageCount)}
+          />
+        )}
         <div className="review-list">
           {queue?.items.map((item, index) => (
             <button
@@ -228,6 +241,22 @@ export function ReviewWorkspace({ datasetVersionId }: ReviewWorkspaceProps) {
       </div>
     </section>
   );
+}
+
+function readyForSignOff(queue: ReviewQueue | null): boolean {
+  return (
+    queue !== null &&
+    queue.status === "open" &&
+    queue.unresolvedCount === 0 &&
+    queue.unfinishedImageCount === 0
+  );
+}
+
+function signOffErrorMessage(error: unknown): string {
+  if (error instanceof ReviewApiError && error.code === "review_signoff_unfinished") {
+    return "The unfinished photos changed, so nothing was signed. Check them and try again.";
+  }
+  return "Snapshot sign-off failed";
 }
 
 // The review item does not carry its SKU, but the photo's saved annotations do. The

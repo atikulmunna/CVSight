@@ -29,6 +29,10 @@ from shelfsight_api.models import (
 # v3 adds each annotation's polygon outline.
 SNAPSHOT_SCHEMA_VERSION = "shelfsight-dataset-snapshot/v3"
 
+# A photo needs no more labeling once a person marked it reviewed, or once it was
+# imported with verified labels.
+FINISHED_IMAGE_STATUSES = ("reviewed", "labeled")
+
 # Every value an annotation revision carries. Each path that moves an annotation to a
 # new revision copies these forward, so a field added here survives accept, review,
 # propagation, and SKU merges alike.

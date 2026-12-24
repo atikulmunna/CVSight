@@ -151,6 +151,7 @@ class VersionReviewSignoffResponse(BaseModel):
     signed_at: datetime
     reviewed_annotation_count: int
     risk_item_count: int
+    left_out_image_count: int
 
 
 class DatasetVersionSummaryResponse(BaseModel):

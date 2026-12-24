@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from typing import Any, cast
 from uuid import UUID, uuid4
 
@@ -313,6 +313,156 @@ def test_risk_queue_decisions_flags_and_signoff(
     assert len(revisions) == 8
     assert any(value.provenance.get("action") == "confirm_propagation" for value in revisions)
     assert any(value.provenance.get("action") == "qa_approve" for value in revisions)
+
+
+@pytest.fixture
+def photo_version(
+    database_engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> Iterator[Callable[[list[str]], tuple[UUID, list[UUID]]]]:
+    """Creates an open version holding one photo per status, each with one clean box."""
+    monkeypatch.setattr("shelfsight_api.review_api.get_engine", lambda: database_engine)
+    dataset_ids: list[UUID] = []
+    sku_id = uuid4()
+    with database_engine.begin() as connection:
+        connection.execute(insert(skus).values(id=sku_id, name=f"Photo SKU {sku_id}"))
+
+    def create(statuses: list[str]) -> tuple[UUID, list[UUID]]:
+        dataset_id, version_id = uuid4(), uuid4()
+        dataset_ids.append(dataset_id)
+        image_ids = [uuid4() for _ in statuses]
+        with database_engine.begin() as connection:
+            connection.execute(
+                insert(datasets).values(id=dataset_id, name=f"photos-{dataset_id}")
+            )
+            connection.execute(
+                insert(dataset_versions).values(id=version_id, dataset_id=dataset_id)
+            )
+            for index, (image_id, status) in enumerate(zip(image_ids, statuses, strict=True)):
+                _insert_image(connection, dataset_id, image_id)
+                connection.execute(
+                    update(images)
+                    .where(images.c.id == image_id)
+                    .values(status=status, original_filename=f"photo-{index:02}.png")
+                )
+                connection.execute(
+                    insert(dataset_version_images).values(
+                        dataset_id=dataset_id,
+                        dataset_version_id=version_id,
+                        image_id=image_id,
+                    )
+                )
+                create_annotation(connection, image_id, _annotation_values(x=5, sku_id=sku_id))
+        return version_id, image_ids
+
+    yield create
+
+    with database_engine.begin() as connection:
+        connection.execute(delete(datasets).where(datasets.c.id.in_(dataset_ids)))
+        connection.execute(delete(skus).where(skus.c.id == sku_id))
+
+
+def test_signoff_stops_at_unfinished_photos_until_they_are_left_out(
+    database_engine: Engine,
+    photo_version: Callable[[list[str]], tuple[UUID, list[UUID]]],
+) -> None:
+    version_id, image_ids = photo_version(
+        ["reviewed", "labeled", "in_progress", "pre_labeled", "unlabeled"]
+    )
+
+    queue = client.get(f"/api/dataset-versions/{version_id}/review-queue").json()
+    assert queue["unresolved_count"] == 0
+    assert queue["image_count"] == 5
+    assert queue["unfinished_image_count"] == 3
+    assert queue["unfinished_images"] == [
+        {"image_id": str(image_ids[index]), "image_name": f"photo-{index:02}.png"}
+        for index in (2, 3, 4)
+    ]
+
+    refused = _sign_off(version_id)
+    outdated = _sign_off(version_id, left_out_image_count=2)
+    assert refused.status_code == outdated.status_code == 409
+    assert refused.json()["detail"]["code"] == "review_signoff_unfinished"
+    assert outdated.json()["detail"]["code"] == "review_signoff_unfinished"
+    assert _snapshot_at(database_engine, version_id) is None
+
+    signed = _sign_off(version_id, left_out_image_count=3)
+    assert signed.status_code == 200
+    assert signed.json()["left_out_image_count"] == 3
+    assert signed.json()["reviewed_annotation_count"] == 2
+
+    after = client.get(f"/api/dataset-versions/{version_id}/review-queue").json()
+    assert after["status"] == "signed"
+    assert after["unfinished_image_count"] == 0
+    assert after["unfinished_images"] == []
+
+
+def test_signoff_needs_no_count_once_every_photo_is_finished(
+    database_engine: Engine,
+    photo_version: Callable[[list[str]], tuple[UUID, list[UUID]]],
+) -> None:
+    version_id, image_ids = photo_version(["reviewed", "in_progress"])
+    with database_engine.begin() as connection:
+        connection.execute(
+            update(images).where(images.c.id == image_ids[1]).values(status="reviewed")
+        )
+
+    # The reviewer saw one unfinished photo, but it has been finished since.
+    outdated = _sign_off(version_id, left_out_image_count=1)
+    signed = _sign_off(version_id)
+
+    assert outdated.status_code == 409
+    assert outdated.json()["detail"]["code"] == "review_signoff_unfinished"
+    assert signed.status_code == 200
+    assert signed.json()["left_out_image_count"] == 0
+
+
+def test_signoff_cannot_leave_out_every_photo(
+    database_engine: Engine,
+    photo_version: Callable[[list[str]], tuple[UUID, list[UUID]]],
+) -> None:
+    version_id, _ = photo_version(["in_progress", "unlabeled"])
+
+    empty = _sign_off(version_id, left_out_image_count=2)
+    negative = _sign_off(version_id, left_out_image_count=-1)
+
+    assert empty.status_code == 409
+    assert empty.json()["detail"]["code"] == "review_signoff_empty"
+    assert negative.status_code == 422
+    assert _snapshot_at(database_engine, version_id) is None
+
+
+def test_review_queue_lists_a_bounded_number_of_unfinished_photos(
+    photo_version: Callable[[list[str]], tuple[UUID, list[UUID]]],
+) -> None:
+    version_id, _ = photo_version(["unlabeled"] * 22)
+
+    queue = client.get(f"/api/dataset-versions/{version_id}/review-queue").json()
+
+    assert queue["unfinished_image_count"] == 22
+    assert len(queue["unfinished_images"]) == 20
+
+
+def _sign_off(version_id: UUID, *, left_out_image_count: int | None = None) -> Response:
+    # Without a count the request has no body, as callers sent it before the option existed.
+    body = None
+    if left_out_image_count is not None:
+        body = {"left_out_image_count": left_out_image_count}
+    return cast(
+        Response,
+        client.post(
+            f"/api/dataset-versions/{version_id}/review-signoff",
+            headers=ACTOR_HEADERS,
+            json=body,
+        ),
+    )
+
+
+def _snapshot_at(engine: Engine, version_id: UUID) -> Any:
+    with engine.connect() as connection:
+        return connection.execute(
+            select(dataset_versions.c.snapshot_at).where(dataset_versions.c.id == version_id)
+        ).scalar_one()
 
 
 def test_missing_and_pre_frozen_review_versions_are_rejected(

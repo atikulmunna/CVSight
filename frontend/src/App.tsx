@@ -529,7 +529,7 @@ export default function App({
           onAnnotationsChange={handleAnnotationsChange}
         />
       ) : workspace === "review" ? (
-        <ReviewWorkspace datasetVersionId={datasetVersionId} />
+        <ReviewWorkspace datasetVersionId={datasetVersionId} datasetId={datasetId} />
       ) : workspace === "analytics" ? (
         <AnalyticsWorkspace datasetVersionId={datasetVersionId} />
       ) : (

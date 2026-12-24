@@ -11,6 +11,7 @@ export type VersionReviewSignoff = {
   signedAt: string;
   reviewedAnnotationCount: number;
   riskItemCount: number;
+  leftOutImageCount: number;
 };
 
 export type ProjectVersion = {
@@ -29,6 +30,7 @@ export type WorkingVersionReview = {
   totalRiskItems: number;
   unresolvedCount: number;
   resolvedCount: number;
+  unfinishedImageCount: number;
 };
 
 export class ProjectVersionsApiError extends Error {
@@ -84,6 +86,7 @@ export async function loadWorkingVersionReview(
     totalRiskItems: nonNegativeInteger(queue.total_risk_items),
     unresolvedCount: nonNegativeInteger(queue.unresolved_count),
     resolvedCount: nonNegativeInteger(queue.resolved_count),
+    unfinishedImageCount: nonNegativeInteger(queue.unfinished_image_count),
   };
   if (review.unresolvedCount + review.resolvedCount !== review.totalRiskItems) {
     throw new ProjectVersionsApiError(502, "invalid_response");
@@ -185,6 +188,7 @@ function parseSignoff(value: unknown): VersionReviewSignoff {
     signedAt: date(signoff.signed_at),
     reviewedAnnotationCount: nonNegativeInteger(signoff.reviewed_annotation_count),
     riskItemCount: nonNegativeInteger(signoff.risk_item_count),
+    leftOutImageCount: nonNegativeInteger(signoff.left_out_image_count),
   };
 }
 

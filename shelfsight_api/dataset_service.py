@@ -175,6 +175,7 @@ def list_dataset_versions(
             dataset_review_signoffs.c.signed_at,
             dataset_review_signoffs.c.reviewed_annotation_count,
             dataset_review_signoffs.c.risk_item_count,
+            dataset_review_signoffs.c.left_out_image_count,
         )
         .outerjoin(
             image_counts,
@@ -214,6 +215,7 @@ def list_dataset_versions(
                 "signed_at": version["signed_at"],
                 "reviewed_annotation_count": version["reviewed_annotation_count"],
                 "risk_item_count": version["risk_item_count"],
+                "left_out_image_count": version["left_out_image_count"],
             }
             if version["signed_at"] is not None
             else None

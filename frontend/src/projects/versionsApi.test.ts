@@ -35,6 +35,7 @@ describe("project versions API", () => {
         signedBy: "reviewer:qa",
         reviewedAnnotationCount: 180,
         riskItemCount: 12,
+        leftOutImageCount: 2,
       },
     });
   });
@@ -44,6 +45,7 @@ describe("project versions API", () => {
       total_risk_items: 12,
       unresolved_count: 2,
       resolved_count: 10,
+      unfinished_image_count: 4,
     }));
     const createFetcher = vi.fn().mockResolvedValue(response(201, { id: WORKING_ID }));
 
@@ -51,6 +53,7 @@ describe("project versions API", () => {
       totalRiskItems: 12,
       unresolvedCount: 2,
       resolvedCount: 10,
+      unfinishedImageCount: 4,
     });
     await expect(createWorkingVersion(PROJECT_ID, createFetcher)).resolves.toBe(WORKING_ID);
     expect(createFetcher).toHaveBeenCalledWith(`/api/datasets/${PROJECT_ID}/versions`, {
@@ -102,6 +105,7 @@ describe("project versions API", () => {
       total_risk_items: 4,
       unresolved_count: 3,
       resolved_count: 2,
+      unfinished_image_count: 0,
     }));
     await expect(loadWorkingVersionReview(WORKING_ID, reviewFetcher)).rejects.toEqual(
       new ProjectVersionsApiError(502, "invalid_response"),
@@ -145,6 +149,7 @@ function versionBody() {
         signed_at: "2026-08-31T08:00:00Z",
         reviewed_annotation_count: 180,
         risk_item_count: 12,
+        left_out_image_count: 2,
       },
       export_types: ["detection", "yolo"],
     },

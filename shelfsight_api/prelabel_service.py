@@ -242,11 +242,12 @@ def write_detection_proposals(
         created_count += 1
 
     if created_count:
+        # A finished photo has undecided boxes again, so it is no longer finished.
         connection.execute(
             update(images)
             .where(
                 images.c.id == request.image.image_id,
-                images.c.status == "unlabeled",
+                images.c.status != "in_progress",
             )
             .values(status="pre_labeled")
         )

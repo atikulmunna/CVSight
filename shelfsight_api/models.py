@@ -852,6 +852,7 @@ dataset_review_signoffs = Table(
     Column("signed_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     Column("reviewed_annotation_count", Integer, nullable=False),
     Column("risk_item_count", Integer, nullable=False),
+    Column("left_out_image_count", Integer, nullable=False, server_default=text("0")),
     CheckConstraint(
         "btrim(signed_by) <> ''",
         name="ck_dataset_review_signoffs_actor_not_blank",
@@ -859,6 +860,10 @@ dataset_review_signoffs = Table(
     CheckConstraint(
         "reviewed_annotation_count >= 0 AND risk_item_count >= 0",
         name="ck_dataset_review_signoffs_counts",
+    ),
+    CheckConstraint(
+        "left_out_image_count >= 0",
+        name="ck_dataset_review_signoffs_left_out",
     ),
 )
 

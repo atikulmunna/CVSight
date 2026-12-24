@@ -8,6 +8,7 @@ from sqlalchemy import Connection, and_, insert, select
 
 from shelfsight_api.annotation_service import get_current_annotation
 from shelfsight_api.data_model import (
+    FINISHED_IMAGE_STATUSES,
     StaleAnnotationRevisionError,
     append_annotation_revision,
     copy_revision_values,
@@ -29,6 +30,7 @@ from shelfsight_api.sku_service import get_sku
 
 MODEL_AGREEMENT_IOU_THRESHOLD = 0.75
 MAX_LINEUP_ITEMS = 200
+MAX_LISTED_UNFINISHED_IMAGES = 20
 
 RISK_REASONS: dict[str, tuple[str, int]] = {
     "annotation_flagged": ("Annotation is flagged", 120),
@@ -61,6 +63,14 @@ class ReviewSignoffBlockedError(ValueError):
         self.unresolved_count = unresolved_count
 
 
+class ReviewSignoffUnfinishedError(ValueError):
+    """Raised when the unfinished photos are not the ones the reviewer left out."""
+
+
+class ReviewSignoffEmptyError(ValueError):
+    """Raised when leaving out the unfinished photos would release none."""
+
+
 def list_review_queue(
     connection: Connection,
     dataset_version_id: UUID,
@@ -74,12 +84,19 @@ def list_review_queue(
             raise ReviewVersionFrozenError(
                 "dataset version was snapshotted before review sign-off"
             )
-        return _queue_response(dataset_version_id, [], signoff)
+        return {
+            **_queue_response(dataset_version_id, [], signoff),
+            **_photo_progress(_version_images(connection, dataset_version_id), []),
+        }
 
     rows = _current_annotation_rows(connection, dataset_version_id)
     items = _review_items(connection, dataset_version_id, rows)
     visible_items = items if include_resolved else [item for item in items if not item["resolved"]]
-    return _queue_response(dataset_version_id, visible_items, None, all_items=items)
+    photos = _version_images(connection, dataset_version_id)
+    return {
+        **_queue_response(dataset_version_id, visible_items, None, all_items=items),
+        **_photo_progress(photos, _unfinished(photos)),
+    }
 
 
 def record_review_decision(
@@ -155,7 +172,13 @@ def sign_off_dataset_version(
     connection: Connection,
     dataset_version_id: UUID,
     reviewer: str,
+    left_out_image_count: int = 0,
 ) -> dict[str, Any]:
+    """Freeze a version whose risk queue is clear and whose photos are all finished.
+
+    A reviewer can leave the unfinished photos out by sending how many they saw. A
+    different number now means the photos changed since, so nothing is signed.
+    """
     version = _version(connection, dataset_version_id, lock=True)
     existing = _signoff(connection, dataset_version_id)
     if existing is not None:
@@ -171,14 +194,24 @@ def sign_off_dataset_version(
     if unresolved_count:
         raise ReviewSignoffBlockedError(unresolved_count)
 
+    photos = _version_images(connection, dataset_version_id, lock=True)
+    unfinished_ids = {photo["id"] for photo in _unfinished(photos)}
+    if len(unfinished_ids) != left_out_image_count:
+        raise ReviewSignoffUnfinishedError("unfinished photos must be finished or left out")
+    if unfinished_ids and len(unfinished_ids) == len(photos):
+        raise ReviewSignoffEmptyError("a release needs at least one finished photo")
+
     snapshot_dataset_version(connection, dataset_version_id)
     signoff = connection.execute(
         insert(dataset_review_signoffs)
         .values(
             dataset_version_id=dataset_version_id,
             signed_by=reviewer,
-            reviewed_annotation_count=len(rows),
+            reviewed_annotation_count=sum(
+                row["image_id"] not in unfinished_ids for row in rows
+            ),
             risk_item_count=len(items),
+            left_out_image_count=left_out_image_count,
         )
         .returning(dataset_review_signoffs)
     ).mappings().one()
@@ -256,6 +289,42 @@ def _signoff(
         )
     ).mappings().one_or_none()
     return dict(row) if row is not None else None
+
+
+def _version_images(
+    connection: Connection,
+    dataset_version_id: UUID,
+    *,
+    lock: bool = False,
+) -> list[dict[str, Any]]:
+    query = (
+        select(images.c.id, images.c.original_filename, images.c.status)
+        .join(dataset_version_images, dataset_version_images.c.image_id == images.c.id)
+        .where(dataset_version_images.c.dataset_version_id == dataset_version_id)
+        .order_by(images.c.original_filename, images.c.id)
+    )
+    if lock:
+        # An edit reopens its photo, so it waits here until the snapshot is taken.
+        query = query.with_for_update(read=True, of=images)
+    return [dict(row) for row in connection.execute(query).mappings()]
+
+
+def _unfinished(photos: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [photo for photo in photos if photo["status"] not in FINISHED_IMAGE_STATUSES]
+
+
+def _photo_progress(
+    photos: list[dict[str, Any]],
+    unfinished: list[dict[str, Any]],
+) -> dict[str, Any]:
+    return {
+        "image_count": len(photos),
+        "unfinished_image_count": len(unfinished),
+        "unfinished_images": [
+            {"image_id": photo["id"], "image_name": photo["original_filename"]}
+            for photo in unfinished[:MAX_LISTED_UNFINISHED_IMAGES]
+        ],
+    }
 
 
 def _current_annotation_rows(

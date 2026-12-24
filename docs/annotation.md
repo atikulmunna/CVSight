@@ -387,8 +387,19 @@ Review routes:
   box; without `revision` it shows the current revision
 
 Sign-off is blocked while any current risk item lacks an approval or has an unresolved
-flag. A successful sign-off snapshots the version and records the reviewer in one
-database transaction. A version frozen through the general snapshot route before QA
+flag. It is also blocked while a photo is unfinished. A photo is finished once someone
+marked it reviewed, or once it was imported with verified labels; editing a box or
+adding model proposals reopens it. An imported photo without boxes needs marking too.
+
+Review QA lists the unfinished photos and links to them. Once the risk queue is clear,
+the reviewer can leave them out of the release instead. They stay in the project and
+carry over to the next version. The sign-off request then sends
+`{"left_out_image_count": N}` with the number of unfinished photos the reviewer saw. If
+that number has changed, nothing is signed and the route returns
+`review_signoff_unfinished`. A release needs at least one finished photo.
+
+A successful sign-off snapshots the version and records the reviewer and the number of
+photos left out in one database transaction. A version frozen through the general snapshot route before QA
 cannot later be assigned a review sign-off.
 
 ## Annotation API

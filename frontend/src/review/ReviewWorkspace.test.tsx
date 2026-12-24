@@ -12,6 +12,7 @@ const IMAGE_ID = "33333333-3333-4333-8333-333333333333";
 const SKU_ID = "44444444-4444-4444-8444-444444444444";
 const OTHER_ANNOTATION_ID = "55555555-5555-4555-8555-555555555555";
 const OTHER_IMAGE_ID = "66666666-6666-4666-8666-666666666666";
+const DATASET_ID = "88888888-8888-4888-8888-888888888888";
 const REFERENCE_ID = "77777777-7777-4777-8777-777777777777";
 const UNKNOWN_SKU_ID = "00000000-0000-0000-0000-000000000001";
 
@@ -106,8 +107,69 @@ describe("ReviewWorkspace", () => {
     expect(await screen.findByText("No blocking review items remain.")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Sign off snapshot" }));
-    await waitFor(() => expect(mocks.signOffReview).toHaveBeenCalledWith(VERSION_ID));
+    await waitFor(() => expect(mocks.signOffReview).toHaveBeenCalledWith(VERSION_ID, 0));
     expect(await screen.findByText("Snapshot review is signed.")).toBeInTheDocument();
+  });
+
+  it("lists unfinished photos and leaves them out only after a confirmation", async () => {
+    mocks.loadReviewQueue
+      .mockResolvedValueOnce({ ...clearQueue(), ...unfinishedPhotos(3, 5) })
+      .mockResolvedValueOnce(signedQueue());
+    render(<ReviewWorkspace datasetVersionId={VERSION_ID} datasetId={DATASET_ID} />);
+
+    expect(await screen.findByText("3 unfinished photos")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "unfinished-1.jpg" })).toHaveAttribute(
+      "href",
+      `/projects/${DATASET_ID}/annotate/${OTHER_IMAGE_ID}`,
+    );
+    expect(screen.getByText("and 2 more")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sign off snapshot" })).toBeDisabled();
+
+    const leaveOut = { name: "Leave 3 photos out and sign off" };
+    fireEvent.click(screen.getByRole("button", leaveOut));
+    expect(screen.getByText(/cannot be undone/)).toBeInTheDocument();
+    expect(mocks.signOffReview).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", leaveOut));
+    fireEvent.click(screen.getByRole("button", { name: "Sign off without 3 photos" }));
+
+    await waitFor(() => expect(mocks.signOffReview).toHaveBeenCalledWith(VERSION_ID, 3));
+    expect(await screen.findByText("Snapshot review is signed.")).toBeInTheDocument();
+    expect(screen.queryByText("3 unfinished photos")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["risk items remain", { ...openQueue(), ...unfinishedPhotos(1, 5) }],
+    ["no photo is finished", { ...clearQueue(), ...unfinishedPhotos(1, 1) }],
+  ])("does not offer to leave photos out while %s", async (_label, queue) => {
+    mocks.loadReviewQueue.mockResolvedValueOnce(queue);
+    render(<ReviewWorkspace datasetVersionId={VERSION_ID} datasetId={DATASET_ID} />);
+
+    expect(await screen.findByText("1 unfinished photo")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Leave 1 photo out/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sign off snapshot" })).toBeDisabled();
+  });
+
+  it("asks again when the unfinished photos changed before sign-off", async () => {
+    mocks.loadReviewQueue
+      .mockResolvedValueOnce({ ...clearQueue(), ...unfinishedPhotos(3, 5) })
+      .mockResolvedValueOnce({ ...clearQueue(), ...unfinishedPhotos(4, 5) });
+    mocks.signOffReview.mockRejectedValueOnce(
+      new ReviewApiError(409, "review_signoff_unfinished"),
+    );
+    render(<ReviewWorkspace datasetVersionId={VERSION_ID} datasetId={DATASET_ID} />);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Leave 3 photos out and sign off" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Sign off without 3 photos" }));
+
+    expect(
+      await screen.findByText("The unfinished photos changed, so nothing was signed. Check them and try again."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Leave 4 photos out and sign off" }),
+    ).toBeInTheDocument();
   });
 
   it("opens the canvas on the queue item, also for two items on one photo", async () => {
@@ -322,6 +384,9 @@ function openQueue(): ReviewQueue {
     totalRiskItems: 1,
     unresolvedCount: 1,
     resolvedCount: 0,
+    imageCount: 1,
+    unfinishedImageCount: 0,
+    unfinishedImages: [],
     signoff: null,
     items: [
       {
@@ -361,6 +426,14 @@ function twoItemQueue(): ReviewQueue {
   };
 }
 
+function unfinishedPhotos(count: number, imageCount: number) {
+  return {
+    imageCount,
+    unfinishedImageCount: count,
+    unfinishedImages: [{ imageId: OTHER_IMAGE_ID, imageName: "unfinished-1.jpg" }],
+  };
+}
+
 function queueItem(rank: number): HTMLElement {
   return screen.getByRole("button", { name: new RegExp(`^${rank}\\s*review-shelf`) });
 }
@@ -389,6 +462,7 @@ function signoff(): ReviewSignoff {
     signedAt: "2026-08-09T12:00:00Z",
     reviewedAnnotationCount: 1,
     riskItemCount: 1,
+    leftOutImageCount: 0,
   };
 }
 

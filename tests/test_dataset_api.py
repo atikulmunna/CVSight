@@ -276,6 +276,7 @@ def test_version_management_lists_releases_and_starts_the_next_working_version(
     assert release["status"] == "released"
     assert release["image_count"] == 1
     assert release["review_signoff"]["signed_by"] == "owner:release-test"
+    assert release["review_signoff"]["left_out_image_count"] == 0
     assert release["export_types"] == ["detection", "yolo"]
 
     next_version = client.post(f"/api/datasets/{dataset_id}/versions")
