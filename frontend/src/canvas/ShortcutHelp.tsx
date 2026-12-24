@@ -4,6 +4,7 @@ type Context = {
   mode: "verify" | "assign";
   isGapReview: boolean;
   outlinesProducts: boolean;
+  besideReviewQueue?: boolean;
 };
 
 type Shortcut = {
@@ -18,7 +19,17 @@ const drawingProducts = (context: Context) => verifying(context) && !context.isG
 const boxing = (context: Context) => drawingProducts(context) && !context.outlinesProducts;
 const outlining = (context: Context) => drawingProducts(context) && context.outlinesProducts;
 
+const reviewingQueue = ({ besideReviewQueue }: Context) => besideReviewQueue === true;
+
 const GROUPS: Array<{ title: string; shortcuts: Shortcut[] }> = [
+  {
+    title: "Review queue",
+    shortcuts: [
+      { keys: "Y", action: "Approve the open item", when: reviewingQueue },
+      { keys: "X", action: "Flag the open item", when: reviewingQueue },
+      { keys: "Down, Up", action: "Next or previous item", when: reviewingQueue },
+    ],
+  },
   {
     title: "Review",
     shortcuts: [
@@ -140,6 +151,9 @@ export function ShortcutHelp({ context, onClose }: { context: Context; onClose: 
             const shortcuts = group.shortcuts.filter(
               (shortcut) => shortcut.when?.(context) ?? true,
             );
+            if (shortcuts.length === 0) {
+              return null;
+            }
             return (
               <section key={group.title} aria-label={group.title}>
                 <h3>{group.title}</h3>

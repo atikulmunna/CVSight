@@ -28,6 +28,7 @@ import {
 import { CanvasTools, type CanvasTool } from "./CanvasTools";
 import {
   canvasCommand,
+  isEditableTarget,
   ZOOM_STEP,
   type CanvasCommand,
   type Direction,
@@ -91,6 +92,8 @@ type AnnotationWorkspaceProps = {
   openOnAnnotationId?: string;
   // Gives the photo the room of the box list.
   hideBoxList?: boolean;
+  // Adds the review queue's keys to the shortcut list.
+  besideReviewQueue?: boolean;
   onAnnotationsChange?: (annotations: AnnotationBox[]) => void;
   onSaveStateChange?: (
     status: SaveStatus,
@@ -112,6 +115,7 @@ export function AnnotationWorkspace({
   purpose = "annotation",
   openOnAnnotationId,
   hideBoxList,
+  besideReviewQueue,
   onAnnotationsChange,
   onSaveStateChange,
   measuring = false,
@@ -1068,7 +1072,10 @@ export function AnnotationWorkspace({
         )}
       </aside>
       {helpOpen && (
-        <ShortcutHelp context={{ mode, isGapReview, outlinesProducts }} onClose={closeHelp} />
+        <ShortcutHelp
+          context={{ mode, isGapReview, outlinesProducts, besideReviewQueue }}
+          onClose={closeHelp}
+        />
       )}
     </main>
   );
@@ -1134,18 +1141,6 @@ function screenRect(rect: SceneRect, transform: SceneTransform) {
     width: rect.width * transform.scale,
     height: rect.height * transform.scale,
   };
-}
-
-function isEditableTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) {
-    return false;
-  }
-  return (
-    target.isContentEditable ||
-    target instanceof HTMLInputElement ||
-    target instanceof HTMLTextAreaElement ||
-    target instanceof HTMLSelectElement
-  );
 }
 
 function isResolvedAnnotation(box: AnnotationBox): boolean {

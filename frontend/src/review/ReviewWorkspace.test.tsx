@@ -25,6 +25,7 @@ const UNKNOWN_SKU_ID = "00000000-0000-0000-0000-000000000001";
 const mocks = vi.hoisted(() => ({
   loadReviewQueue: vi.fn(),
   submitReviewDecision: vi.fn(),
+  approveReviewItems: vi.fn(),
   signOffReview: vi.fn(),
   loadLiveFixture: vi.fn(),
   flush: vi.fn(),
@@ -36,6 +37,7 @@ vi.mock("./api", async (importOriginal) => {
     ...original,
     loadReviewQueue: mocks.loadReviewQueue,
     submitReviewDecision: mocks.submitReviewDecision,
+    approveReviewItems: mocks.approveReviewItems,
     signOffReview: mocks.signOffReview,
   };
 });
@@ -79,6 +81,7 @@ describe("ReviewWorkspace", () => {
     vi.resetAllMocks();
     mocks.loadLiveFixture.mockResolvedValue(fixture());
     mocks.submitReviewDecision.mockResolvedValue(undefined);
+    mocks.approveReviewItems.mockResolvedValue(undefined);
     mocks.signOffReview.mockResolvedValue(signoff());
     mocks.flush.mockResolvedValue(true);
   });
@@ -258,6 +261,167 @@ describe("ReviewWorkspace", () => {
     expect(canvas()).toHaveAttribute("data-box-list", "shown");
     fireEvent.click(screen.getByRole("button", { name: "Hide box list" }));
     expect(canvas()).toHaveAttribute("data-box-list", "hidden");
+  });
+
+  it("moves through the queue and decides from the keyboard", async () => {
+    mocks.loadReviewQueue.mockResolvedValue(threeItemQueue());
+    render(<ReviewWorkspace datasetVersionId={VERSION_ID} />);
+    await waitFor(() => expect(queueItem(1)).toHaveClass("is-selected"));
+
+    await press("ArrowUp");
+    expect(queueItem(1)).toHaveClass("is-selected");
+    await press("ArrowDown");
+    expect(queueItem(2)).toHaveClass("is-selected");
+
+    await press("x");
+    expect(decisions()).toEqual([[OTHER_ANNOTATION_ID, "flag"]]);
+    expect(queueItem(3)).toHaveClass("is-selected");
+
+    await press("Y");
+    expect(decisions()).toEqual([
+      [OTHER_ANNOTATION_ID, "flag"],
+      [THIRD_ANNOTATION_ID, "approve"],
+    ]);
+    expect(queueItem(2)).toHaveClass("is-selected");
+  });
+
+  it("ignores decision keys while typing, held down, or combined with others", async () => {
+    mocks.loadReviewQueue.mockResolvedValue(threeItemQueue());
+    render(
+      <>
+        <input aria-label="Notes" />
+        <ReviewWorkspace datasetVersionId={VERSION_ID} />
+      </>,
+    );
+    await waitFor(() => expect(queueItem(1)).toHaveClass("is-selected"));
+
+    await press("y", { repeat: true });
+    await press("y", { ctrlKey: true });
+    await press("y", { metaKey: true });
+    await press("x", { altKey: true });
+    await press("y", {}, screen.getByLabelText("Notes"));
+    await press("ArrowDown", {}, screen.getByLabelText("SKU"));
+    const dialog = document.body.appendChild(document.createElement("div"));
+    dialog.setAttribute("aria-modal", "true");
+    await press("y");
+    dialog.remove();
+
+    expect(decisions()).toEqual([]);
+    expect(queueItem(1)).toHaveClass("is-selected");
+  });
+
+  it("filters the queue and opens an item that is shown", async () => {
+    mocks.loadReviewQueue.mockResolvedValue(threeItemQueue());
+    render(<ReviewWorkspace datasetVersionId={VERSION_ID} />);
+    await waitFor(() => expect(queueItem(1)).toHaveClass("is-selected"));
+    expect(screen.queryByRole("button", { name: /^Approve \d/ })).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("SKU"), { target: { value: SKU_ID } });
+
+    await waitFor(() =>
+      expect(screen.getByTestId("review-correction-canvas")).toHaveAttribute(
+        "data-selected",
+        OTHER_ANNOTATION_ID,
+      ),
+    );
+    expect(queueItem(1)).toHaveClass("is-selected");
+    expect(within(queueItem(1)).getByText("Queue Cola 330 ml")).toBeInTheDocument();
+    expect(screen.queryByText("Unassigned")).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "manual_flag" } });
+    await waitFor(() => expect(screen.getAllByRole("button", { name: /Risk score/ })).toHaveLength(1));
+  });
+
+  it("frees the keys and keeps the open item in view after filtering", async () => {
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    mocks.loadReviewQueue.mockResolvedValue(threeItemQueue());
+    render(<ReviewWorkspace datasetVersionId={VERSION_ID} />);
+    await waitFor(() => expect(queueItem(1)).toHaveClass("is-selected"));
+    await press("ArrowDown");
+    scrollIntoView.mockClear();
+
+    const sku = screen.getByLabelText("SKU");
+    sku.focus();
+    await act(async () => {
+      fireEvent.change(sku, { target: { value: SKU_ID } });
+    });
+
+    expect(sku).not.toHaveFocus();
+    expect(queueItem(1)).toHaveClass("is-selected");
+    expect(scrollIntoView).toHaveBeenCalled();
+    Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+  });
+
+  it("keeps the filter when edits cannot be saved", async () => {
+    mocks.loadReviewQueue.mockResolvedValue(threeItemQueue());
+    mocks.flush.mockResolvedValue(false);
+    render(<ReviewWorkspace datasetVersionId={VERSION_ID} />);
+    await waitFor(() => expect(queueItem(1)).toHaveClass("is-selected"));
+
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText("SKU"), { target: { value: SKU_ID } });
+    });
+
+    expect(screen.getByLabelText("SKU")).toHaveValue("");
+    expect(screen.getAllByRole("button", { name: /Risk score/ })).toHaveLength(3);
+  });
+
+  it("approves the shown boxes together after a confirmation, except flagged ones", async () => {
+    const queue = threeItemQueue();
+    mocks.loadReviewQueue
+      .mockResolvedValueOnce(queue)
+      .mockResolvedValueOnce({ ...queue, items: [queue.items[0]!, queue.items[2]!] });
+    render(<ReviewWorkspace datasetVersionId={VERSION_ID} />);
+    await waitFor(() => expect(queueItem(1)).toHaveClass("is-selected"));
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText("SKU"), { target: { value: SKU_ID } });
+    });
+    expect(
+      screen.getByText("1 flagged box or hard pair needs its own decision."),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Approve 1 shown" }));
+    expect(mocks.approveReviewItems).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Approve 1 shown" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Approve 1 box" }));
+    });
+
+    expect(mocks.approveReviewItems).toHaveBeenCalledExactlyOnceWith(VERSION_ID, [
+      expect.objectContaining({ annotationId: OTHER_ANNOTATION_ID }),
+    ]);
+    expect(screen.getByRole("status")).toHaveTextContent("1 box approved.");
+    expect(screen.getByTestId("review-correction-canvas")).toHaveAttribute(
+      "data-selected",
+      THIRD_ANNOTATION_ID,
+    );
+    await press("ArrowDown");
+    fireEvent.click(queueItem(1));
+    await waitFor(() => expect(screen.queryByRole("status")).not.toBeInTheDocument());
+  });
+
+  it.each([
+    ["stale_revision", 409, "Some of these boxes changed, so none were approved. Check the list and try again."],
+    ["review_service_unavailable", 503, "The boxes could not be approved. Try again."],
+  ])("says that nothing was approved after %s", async (code, status, message) => {
+    mocks.loadReviewQueue.mockResolvedValue(threeItemQueue());
+    mocks.approveReviewItems.mockRejectedValue(new ReviewApiError(status, code));
+    render(<ReviewWorkspace datasetVersionId={VERSION_ID} />);
+    await waitFor(() => expect(queueItem(1)).toHaveClass("is-selected"));
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText("SKU"), { target: { value: SKU_ID } });
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Approve 1 shown" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Approve 1 box" }));
+    });
+
+    expect(screen.getByText(message)).toBeInTheDocument();
+    expect(mocks.loadReviewQueue).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
 
   it("keeps the open item with its own photo until the next photo has loaded", async () => {
@@ -525,6 +689,7 @@ function openQueue(item: Partial<ReviewItem> = {}): ReviewQueue {
         skuId: null,
         skuName: null,
         riskScore: 160,
+        needsOwnDecision: false,
         resolved: false,
         riskReasons: [
           {
@@ -554,6 +719,39 @@ function twoItemQueue(): ReviewQueue {
     unresolvedCount: 2,
     items: [...queue.items, { ...queue.items[0]!, annotationId: OTHER_ANNOTATION_ID }],
   };
+}
+
+// An unassigned box, then two of one SKU, the last of them flagged.
+function threeItemQueue(): ReviewQueue {
+  const queue = twoItemQueue();
+  const [first, second] = queue.items as [ReviewItem, ReviewItem];
+  const cola = { ...second, skuId: SKU_ID, skuName: "Queue Cola 330 ml" };
+  const flagged: ReviewItem = {
+    ...cola,
+    annotationId: THIRD_ANNOTATION_ID,
+    needsOwnDecision: true,
+    riskReasons: [
+      { code: "manual_flag", label: "Reviewer flag", weight: 120, blocking: true },
+    ],
+  };
+  return { ...queue, totalRiskItems: 3, unresolvedCount: 3, items: [first, cola, flagged] };
+}
+
+async function press(
+  key: string,
+  modifiers: KeyboardEventInit = {},
+  target: Element = document.body,
+) {
+  await act(async () => {
+    fireEvent.keyDown(target, { key, ...modifiers });
+  });
+}
+
+function decisions() {
+  return mocks.submitReviewDecision.mock.calls.map(([, item, decision]) => [
+    item.annotationId,
+    decision,
+  ]);
 }
 
 function unfinishedPhotos(count: number, imageCount: number) {

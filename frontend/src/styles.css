@@ -5029,7 +5029,51 @@ kbd {
   font-size: 12px;
 }
 
+.review-filters {
+  display: flex;
+  gap: 8px;
+  padding: 10px 18px 8px;
+}
+
+.review-filters select {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 32px;
+  font-size: 12px;
+}
+
+.review-bulk {
+  display: grid;
+  gap: 6px;
+  padding: 0 18px 8px;
+}
+
+.review-bulk p {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.review-bulk button {
+  min-height: 32px;
+  font-size: 12px;
+}
+
+.review-actions button,
+.review-bulk-actions button {
+  padding: 0 6px;
+  white-space: nowrap;
+}
+
+.review-bulk-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
 .review-error,
+.review-notice,
 .review-cleared {
   margin: 12px;
   padding: 12px;

@@ -389,6 +389,15 @@ propagated label that conflicts with its current seed, and an explicit reviewer 
 The workspace embeds the same revision-safe annotation canvas used for box correction,
 opened with the queue item's box selected. **Show box list** adds the list of the photo's
 boxes; it starts hidden to give the photo more room.
+**Y** approves the open item, **X** flags it, and the down and up arrows open the next and
+previous one. After a decision the next item opens. Holding a key down decides only once.
+
+Filter the queue by reason, by SKU, or both, and **Approve N shown** approves the group after
+a confirmation, up to 500 boxes at a time. Every box still gets its own revision and decision
+row, and its provenance says `"bulk": true`. Flagged boxes and hard pairs are left out and
+need their own decision. When any box in the group changed since the queue loaded, none are
+approved.
+
 After saving a correction, refresh the queue before deciding. Approve and Flag append a
 new annotation revision with reviewer provenance and an immutable review-decision row.
 A stale item returns a conflict instead of overwriting the corrected revision.
@@ -411,6 +420,8 @@ Review routes:
 
 - `GET /api/dataset-versions/{version_id}/review-queue`
 - `POST /api/dataset-versions/{version_id}/review-items/{annotation_id}/decision`
+- `POST /api/dataset-versions/{version_id}/review-items/bulk-approval`: approves every
+  listed box at its expected revision, or none
 - `POST /api/dataset-versions/{version_id}/review-signoff`
 - `GET /api/dataset-versions/{version_id}/sku-lineup?sku_id={sku_id}`: the SKU, its
   reference images, and its accepted product boxes in the version, each with a crop URL

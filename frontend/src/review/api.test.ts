@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  approveReviewItems,
   loadReviewQueue,
   loadSkuLineup,
   ReviewApiError,
@@ -29,6 +30,24 @@ describe("review API", () => {
     expect(queue.items[0]).toMatchObject({ skuId, skuName });
   });
 
+  it("approves several boxes at the revisions the reviewer saw", async () => {
+    const { items } = await loadReviewQueue(VERSION_ID, async () => response(queuePayload()));
+    const fetcher = vi.fn<typeof fetch>(async () => response({ approved_count: 1 }));
+
+    await approveReviewItems(VERSION_ID, items, fetcher);
+
+    const [url, request] = fetcher.mock.calls[0]!;
+    expect(url).toBe(`/api/dataset-versions/${VERSION_ID}/review-items/bulk-approval`);
+    expect(JSON.parse(String(request?.body))).toEqual({
+      items: [{ annotation_id: ANNOTATION_ID, expected_revision: 3 }],
+    });
+    await expect(
+      approveReviewItems(VERSION_ID, items, async () =>
+        response({ detail: { code: "stale_revision" } }, 409),
+      ),
+    ).rejects.toMatchObject({ status: 409, code: "stale_revision" });
+  });
+
   it("refuses a queue item of an unknown class", async () => {
     const payload = queuePayload();
     const items = [{ ...payload.items[0], class_type: "shelf" }];
@@ -50,6 +69,7 @@ describe("review API", () => {
       classType: "product",
       skuId: SKU_ID,
       skuName: "Lineup Cola 330 ml",
+      needsOwnDecision: true,
     });
     expect(queue.unresolvedCount).toBe(1);
     expect(queue).toMatchObject({
@@ -230,6 +250,7 @@ function queuePayload() {
         sku_id: SKU_ID,
         sku_name: "Lineup Cola 330 ml",
         risk_score: 160,
+        needs_own_decision: true,
         resolved: false,
         risk_reasons: [
           {
