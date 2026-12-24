@@ -135,6 +135,20 @@ def test_overview_lists_failures_that_can_be_retried_first(
     assert [job["id"] for job in failed["jobs"]] == [str(retryable_id)]
 
 
+def test_a_job_for_a_box_that_changed_since_is_not_retried(database_engine: Engine) -> None:
+    job_id = _failed_job(database_engine, "embed")
+    with database_engine.begin() as connection:
+        connection.execute(
+            update(jobs).where(jobs.c.id == job_id).values(error_code="stale_embedding_target")
+        )
+
+    [failed] = client.get("/api/jobs").json()["failed"]["jobs"]
+    response = client.post("/api/jobs/retry", json={"job_ids": [str(job_id)]})
+
+    assert failed["retryable"] is False
+    assert response.json() == {"retried_count": 0}
+
+
 def test_a_retried_job_shows_when_it_waits_and_starts_again(database_engine: Engine) -> None:
     job_id = _failed_job(database_engine, "embed")
     long_ago = datetime.now(UTC) - timedelta(days=7)

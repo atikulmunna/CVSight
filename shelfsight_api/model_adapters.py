@@ -164,7 +164,7 @@ class HttpModelAdapter:
         opener: Callable[..., Any] = urllib.request.urlopen,
     ) -> None:
         parsed = urllib.parse.urlsplit(base_url)
-        if parsed.scheme not in {"http", "https"} or not parsed.netloc or "@" in parsed.netloc:
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc or "@" in base_url:
             raise ValueError(
                 "model runtime URL must be an http or https URL without a user name or password"
             )

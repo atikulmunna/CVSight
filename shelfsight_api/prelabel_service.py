@@ -272,7 +272,7 @@ def _refuse_photo_labeled_since(connection: Connection, claim: JobClaim, image_i
     if status not in (None, "unlabeled"):
         raise JobExecutionError(
             "photo_labeled_since",
-            "the photo was labeled while the job waited",
+            "no boxes were added",
             retryable=False,
         )
 

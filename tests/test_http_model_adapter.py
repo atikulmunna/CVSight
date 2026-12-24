@@ -160,7 +160,15 @@ def test_unusable_runtime_answers_are_refused(payload: bytes, code: str) -> None
     assert error.value.retryable is False
 
 
-@pytest.mark.parametrize("url", ["file:///etc/passwd", "http://user:secret@runtime.local"])
+@pytest.mark.parametrize(
+    "url",
+    [
+        "file:///etc/passwd",
+        "http://user:secret@runtime.local",
+        "http://user:secret/1@runtime.local",
+        "http://user:secret#1@runtime.local",
+    ],
+)
 def test_runtime_url_must_be_http_and_hold_no_password(url: str) -> None:
     with pytest.raises(ValueError, match="http or https") as error:
         HttpModelAdapter(url)

@@ -10,7 +10,7 @@ export type ListedJob = {
   updatedAt: string;
   startedAt: string | null;
   completedAt: string | null;
-  // False for a failed job whose photo was labeled since: its boxes would land on top.
+  // False for a failed job whose photo was labeled, or whose box changed, since then.
   retryable: boolean;
 };
 

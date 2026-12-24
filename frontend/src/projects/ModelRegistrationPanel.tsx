@@ -379,7 +379,7 @@ function errorMessage(error: unknown): string {
   const code = error instanceof ModelsApiError ? error.code : null;
   switch (code) {
     case "invalid_runtime_url":
-      return "Use a web address that starts with http:// or https://.";
+      return "Use a web address that starts with http:// or https:// and has no user name or password.";
     case "dataset_version_not_frozen":
       return "Pick a signed-off release.";
     case "model_registration_conflict":

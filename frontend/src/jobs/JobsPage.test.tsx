@@ -92,6 +92,23 @@ describe("background jobs page", () => {
     expect(retriedIds(fetcher)).toEqual([jobResponse().id, third.id]);
   });
 
+  it("offers no retry for a job that would fail the same way", async () => {
+    const stale = jobResponse({
+      job_type: "embed",
+      error_code: "stale_embedding_target",
+      error_summary: "annotation changed before embedding was stored",
+      retryable: false,
+    });
+    show([overviewResponse({ failed: [stale] })]);
+
+    expect(
+      await screen.findByText(
+        "Annotation changed before embedding was stored. The job is not run again, because it would fail the same way.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Retry/ })).not.toBeInTheDocument();
+  });
+
   it("says when nothing was left to retry", async () => {
     show([overviewResponse({ failed: [jobResponse()] })], { retried: 0 });
 

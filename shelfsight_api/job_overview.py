@@ -34,9 +34,11 @@ _PHOTO_ID = case(
     )
 )
 _JOBS_WITH_PHOTOS = jobs.outerjoin(images, images.c.id == _PHOTO_ID)
-# Detected boxes would land on top of the ones the photo got in the meantime.
+# Detected boxes would land on top of the ones the photo got in the meantime, and an
+# embedding of a box as it was before a change is refused every time.
 _RETRYABLE = and_(
     jobs.c.state == "failed",
+    jobs.c.error_code.is_distinct_from("stale_embedding_target"),
     or_(
         jobs.c.job_type != "detect",
         images.c.id.is_(None),

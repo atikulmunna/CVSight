@@ -234,9 +234,12 @@ function failureDetail(job: ListedJob): string {
     job.errorCode === "job_execution_failed"
       ? "Unexpected error. The worker log has the details under this job's ID."
       : asSentence(job.errorSummary ?? "unknown error");
-  return job.retryable
-    ? reason
-    : `${reason} This photo was labeled since, so the job is not run again.`;
+  if (job.retryable) {
+    return reason;
+  }
+  return job.type === "detect"
+    ? `${reason} This photo was labeled since, so the job is not run again.`
+    : `${reason} The job is not run again, because it would fail the same way.`;
 }
 
 // The API sends short lowercase summaries, such as "model runtime is unreachable".
@@ -265,7 +268,7 @@ function focusWhenShown(notice: HTMLElement | null) {
 
 function retryNotice(count: number): string {
   return count === 0
-    ? "Nothing was queued. The jobs are no longer failed, or their photo was labeled since."
+    ? "Nothing was queued. The jobs are no longer failed, or their photo changed since."
     : `${counted(count, "job")} ${count === 1 ? "is" : "are"} waiting to run again.`;
 }
 
