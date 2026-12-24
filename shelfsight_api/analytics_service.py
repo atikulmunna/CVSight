@@ -13,8 +13,8 @@ from uuid import UUID
 from sqlalchemy import Connection, select
 
 from benchmark_tool.analytics import reconstruct_realogram, summarize_share_of_shelf
-from shelfsight_api.data_model import get_dataset_snapshot
-from shelfsight_api.models import dataset_versions
+from shelfsight_api.data_model import get_dataset_snapshot, is_in_release
+from shelfsight_api.models import dataset_snapshot_images, dataset_versions
 
 ANALYTICS_SCHEMA_VERSION = "shelfsight-analytics-response/v1"
 FORMULA_VERSION = "shelfsight-retail-analytics/v1"
@@ -63,7 +63,15 @@ def build_snapshot_analytics(
         raise AnalyticsVersionNotFrozenError("dataset version must be snapshotted")
 
     snapshot = get_dataset_snapshot(connection, dataset_version_id)
-    images = snapshot["images"]
+    released_ids = set(
+        connection.execute(
+            select(dataset_snapshot_images.c.image_id).where(
+                dataset_snapshot_images.c.dataset_version_id == dataset_version_id,
+                is_in_release(),
+            )
+        ).scalars()
+    )
+    images = [image for image in snapshot["images"] if image["image_id"] in released_ids]
     annotations = snapshot["annotations"]
     skus = snapshot["skus"]
     sku_by_id = {str(sku["sku_id"]): sku for sku in skus}

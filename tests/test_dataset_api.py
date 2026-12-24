@@ -394,6 +394,22 @@ def test_dataset_version_progress_tracks_decisions_identity_and_qa(
     assert frozen.status_code == 200
     assert frozen.json() == response.json()
 
+    # Once the unfinished photo was left out at sign-off, the release is all there is.
+    with database_engine.begin() as connection:
+        connection.execute(
+            insert(dataset_review_signoffs).values(
+                dataset_version_id=version_id,
+                signed_by="reviewer:test",
+                reviewed_annotation_count=2,
+                risk_item_count=0,
+                left_out_image_count=1,
+            )
+        )
+    released = client.get(f"/api/dataset-versions/{version_id}/progress").json()
+    assert released["images"] == {"total": 2, "finished": 2}
+    assert released["annotations"] == {"total": 3, "decided": 3}
+    assert released["identity"]["known_products"] == 0
+
     missing = client.get(f"/api/dataset-versions/{uuid4()}/progress")
     assert missing.status_code == 404
     assert missing.json()["detail"]["code"] == "dataset_version_not_found"

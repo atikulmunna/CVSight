@@ -97,7 +97,7 @@ The summary reports box decisions, known, Unknown, and unassigned accepted produ
 identities, finished images, and flagged annotations. As for sign-off, an image is
 finished once it is marked reviewed or was imported with verified labels. Open versions
 use current annotation revisions. Frozen versions use their immutable snapshot, so later
-edits cannot change released progress.
+edits cannot change released progress, and they skip photos left out at sign-off.
 
 ## Project versions and releases
 
@@ -142,10 +142,10 @@ The server builds each ZIP in its temporary folder and deletes it when the downl
 or is cancelled. The files that go into the ZIP are kept there too while it is built, so
 allow free space for about twice the size of the ZIP.
 
-Photos that a reviewer left out at sign-off, and their boxes, are in no export and not
-in a model evaluation of that release. `manifest.json` then counts them as
-`left_out_images`. Releases signed before photos could be left out, and versions frozen
-through the snapshot route, still export every photo.
+Photos that a reviewer left out at sign-off, and their boxes, are in no export, not in
+Analytics, and not in a model evaluation of that release. `manifest.json` then counts
+them as `left_out_images`. Releases signed before photos could be left out, and versions
+frozen through the snapshot route, still export every photo.
 
 The detection artifact contains canonical images and `annotations.coco.json`. It uses
 fixed category IDs: product `1`, gap `2`, and shelf label `3`. Product detection is

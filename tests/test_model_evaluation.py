@@ -33,7 +33,14 @@ from shelfsight_api.model_evaluation import (
     register_evaluated_detector,
 )
 from shelfsight_api.model_service import ModelService, ResolvedModelImage
-from shelfsight_api.models import dataset_version_images, dataset_versions, datasets, images, jobs
+from shelfsight_api.models import (
+    dataset_review_signoffs,
+    dataset_version_images,
+    dataset_versions,
+    datasets,
+    images,
+    jobs,
+)
 from shelfsight_api.worker import JobExecutionError, JobWorker
 
 client = TestClient(app)
@@ -177,6 +184,22 @@ def test_evaluation_needs_verified_products(tmp_path: Path) -> None:
     assert error.value.code == "no_verified_products"
 
 
+def _image_values(dataset_id: UUID, image_id: UUID, **overrides: Any) -> dict[str, Any]:
+    return {
+        "id": image_id,
+        "dataset_id": dataset_id,
+        "original_media_key": f"original/{image_id}.png",
+        "canonical_media_key": f"canonical/{image_id}.png",
+        "thumbnail_media_key": f"thumbnails/{image_id}.jpg",
+        "media_type": "image/png",
+        "original_filename": "shelf.png",
+        "content_sha256": uuid4().hex * 2,
+        "canonical_width": 100,
+        "canonical_height": 80,
+        **overrides,
+    }
+
+
 @dataclass(frozen=True)
 class Release:
     dataset_id: UUID
@@ -197,18 +220,7 @@ def release(database_engine: Engine, tmp_path: Path) -> Iterator[Release]:
         connection.execute(insert(datasets).values(id=dataset_id, name=f"evaluation-{dataset_id}"))
         connection.execute(insert(dataset_versions).values(id=version_id, dataset_id=dataset_id))
         connection.execute(
-            insert(images).values(
-                id=image_id,
-                dataset_id=dataset_id,
-                original_media_key=f"original/{image_id}.png",
-                canonical_media_key=f"canonical/{image_id}.png",
-                thumbnail_media_key=f"thumbnails/{image_id}.jpg",
-                media_type="image/png",
-                original_filename="shelf.png",
-                content_sha256=uuid4().hex * 2,
-                canonical_width=100,
-                canonical_height=80,
-            )
+            insert(images).values(**_image_values(dataset_id, image_id))
         )
         connection.execute(
             insert(dataset_version_images).values(
@@ -350,6 +362,43 @@ def test_evaluations_need_a_web_address_and_a_signed_off_release(
         enqueue_detector_evaluation(connection, release.version_id, "file:///etc/passwd", 0.3)
     with database_engine.begin() as connection, pytest.raises(DatasetSnapshotNotFoundError):
         enqueue_detector_evaluation(connection, unsigned, "http://runtime.local", 0.3)
+
+
+def test_evaluation_progress_counts_only_released_photos(
+    database_engine: Engine,
+    release: Release,
+) -> None:
+    version_id = uuid4()
+    with database_engine.begin() as connection:
+        connection.execute(
+            insert(dataset_versions).values(id=version_id, dataset_id=release.dataset_id)
+        )
+        for status in ("reviewed", "in_progress"):
+            image_id = uuid4()
+            connection.execute(
+                insert(images).values(**_image_values(release.dataset_id, image_id, status=status))
+            )
+            connection.execute(
+                insert(dataset_version_images).values(
+                    dataset_id=release.dataset_id,
+                    dataset_version_id=version_id,
+                    image_id=image_id,
+                )
+            )
+        snapshot_dataset_version(connection, version_id)
+        connection.execute(
+            insert(dataset_review_signoffs).values(
+                dataset_version_id=version_id,
+                signed_by="reviewer:test",
+                reviewed_annotation_count=0,
+                risk_item_count=0,
+                left_out_image_count=1,
+            )
+        )
+        job = enqueue_detector_evaluation(connection, version_id, "http://runtime.local", 0.3)
+        connection.execute(delete(jobs).where(jobs.c.id == job["id"]))
+
+    assert job["progress_total"] == 1
 
 
 def test_evaluation_api_queues_jobs_and_explains_refusals(

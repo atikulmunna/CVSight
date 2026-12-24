@@ -20,6 +20,7 @@ from shelfsight_api.analytics_service import (
 from shelfsight_api.app import app
 from shelfsight_api.data_model import create_annotation, snapshot_dataset_version
 from shelfsight_api.models import (
+    dataset_review_signoffs,
     dataset_version_images,
     dataset_versions,
     datasets,
@@ -174,6 +175,27 @@ def test_snapshot_analytics_are_reproducible_and_preserve_uncertainty(
     assert incomplete["count_share"]["status"] == "partial"
     assert incomplete["count_share"]["is_final"] is False
     assert incomplete["image_area_share"]["status"] == "unsupported"
+
+
+def test_analytics_skip_photos_left_out_at_signoff(
+    database_engine: Engine,
+    analytics_target: AnalyticsTarget,
+) -> None:
+    with database_engine.begin() as connection:
+        connection.execute(
+            insert(dataset_review_signoffs).values(
+                dataset_version_id=analytics_target.version_id,
+                signed_by="reviewer:test",
+                reviewed_annotation_count=3,
+                risk_item_count=0,
+                left_out_image_count=1,
+            )
+        )
+        report = build_snapshot_analytics(connection, analytics_target.version_id)
+
+    assert [image["image_name"] for image in report["images"]] == ["reviewed.jpg"]
+    assert report["summary"]["images"] == report["summary"]["reviewed_images"] == 1
+    assert report["summary"]["active_product_facings"] == 2
 
 
 def test_analytics_exports_are_machine_readable_and_spreadsheet_safe(

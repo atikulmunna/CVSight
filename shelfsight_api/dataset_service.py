@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import Connection, Select, and_, func, insert, literal, select
 from sqlalchemy.sql.selectable import Subquery
 
-from shelfsight_api.data_model import FINISHED_IMAGE_STATUSES
+from shelfsight_api.data_model import FINISHED_IMAGE_STATUSES, is_in_release
 from shelfsight_api.export_service import ExportType
 from shelfsight_api.models import (
     annotation_records,
@@ -375,7 +375,10 @@ def _progress_images(dataset_version_id: UUID, frozen: bool) -> Subquery:
                 dataset_snapshot_images.c.image_id,
                 dataset_snapshot_images.c.status,
             )
-            .where(dataset_snapshot_images.c.dataset_version_id == dataset_version_id)
+            .where(
+                dataset_snapshot_images.c.dataset_version_id == dataset_version_id,
+                is_in_release(),
+            )
             .subquery()
         )
     return (
@@ -398,7 +401,15 @@ def _progress_annotations(dataset_version_id: UUID, frozen: bool) -> Subquery:
                 dataset_snapshot_skus.c.is_unknown.label("sku_is_unknown"),
             )
             .select_from(
-                dataset_snapshot_annotations.outerjoin(
+                dataset_snapshot_annotations.join(
+                    dataset_snapshot_images,
+                    and_(
+                        dataset_snapshot_images.c.dataset_version_id
+                        == dataset_snapshot_annotations.c.dataset_version_id,
+                        dataset_snapshot_images.c.image_id
+                        == dataset_snapshot_annotations.c.image_id,
+                    ),
+                ).outerjoin(
                     dataset_snapshot_skus,
                     and_(
                         dataset_snapshot_skus.c.dataset_version_id
@@ -409,8 +420,8 @@ def _progress_annotations(dataset_version_id: UUID, frozen: bool) -> Subquery:
                 )
             )
             .where(
-                dataset_snapshot_annotations.c.dataset_version_id
-                == dataset_version_id
+                dataset_snapshot_annotations.c.dataset_version_id == dataset_version_id,
+                is_in_release(),
             )
             .subquery()
         )

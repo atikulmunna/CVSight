@@ -13,6 +13,7 @@ import {
   createWorkingVersion,
   loadProjectVersions,
   loadWorkingVersionReview,
+  releasedImageCount,
   versionExportUrl,
   type ProjectVersion,
   type WorkingVersionReview,
@@ -266,7 +267,7 @@ function ReleaseCard({ version, number }: { version: ProjectVersion; number: num
       </div>
       <div className="release-version-facts">
         <VersionFact label="Captured" value={formatDate(version.snapshotAt!)} />
-        <VersionFact label="Images" value={String(version.imageCount - leftOut)} />
+        <VersionFact label="Images" value={String(releasedImageCount(version))} />
         <VersionFact
           label="QA sign-off"
           value={signed ? `${signed.signedBy} · ${formatDate(signed.signedAt)}` : "Not recorded"}

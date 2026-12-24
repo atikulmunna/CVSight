@@ -26,6 +26,11 @@ export type ProjectVersion = {
   exportTypes: ProjectExportType[];
 };
 
+// The photos a release holds: all of the version's, except those left out at sign-off.
+export function releasedImageCount(version: ProjectVersion): number {
+  return version.imageCount - (version.reviewSignoff?.leftOutImageCount ?? 0);
+}
+
 export type WorkingVersionReview = {
   totalRiskItems: number;
   unresolvedCount: number;

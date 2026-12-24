@@ -19,7 +19,7 @@ from zipfile import BadZipFile, ZipFile
 from PIL import Image
 from sqlalchemy import Connection, select
 
-from shelfsight_api.data_model import FINISHED_IMAGE_STATUSES
+from shelfsight_api.data_model import is_in_release
 from shelfsight_api.dataset_formats import ExportBox, ExportImage, write_dataset
 from shelfsight_api.export_archive import StoredEntries
 from shelfsight_api.export_split import (
@@ -465,13 +465,11 @@ def load_snapshot(
             dataset_snapshot_images.c.canonical_height,
             dataset_snapshot_images.c.capture_metadata,
         )
-        .where(dataset_snapshot_images.c.dataset_version_id == dataset_version_id)
+        .where(
+            dataset_snapshot_images.c.dataset_version_id == dataset_version_id, is_in_release()
+        )
         .order_by(dataset_snapshot_images.c.image_id)
     )
-    if left_out_image_count:
-        image_query = image_query.where(
-            dataset_snapshot_images.c.status.in_(FINISHED_IMAGE_STATUSES)
-        )
     image_rows = [dict(row) for row in connection.execute(image_query).mappings()]
     image_ids = {row["id"] for row in image_rows}
     annotation_rows = connection.execute(
