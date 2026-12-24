@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -304,7 +305,8 @@ export function AnnotationWorkspace({
     }
   }, [fixture.images, mode, tool]);
 
-  useEffect(() => {
+  // Before the photo shows, so no action can count edits as saved without asking first.
+  useLayoutEffect(() => {
     onSaveStateChange?.(autosave.status, autosave.flush);
   }, [autosave.flush, autosave.status, onSaveStateChange]);
 

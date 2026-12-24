@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useLayoutEffect } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AnnotationWorkspace } from "./AnnotationWorkspace";
@@ -24,6 +25,22 @@ describe("AnnotationWorkspace", () => {
     expect(container.querySelectorAll(".selection-handle")).toHaveLength(8);
     const list = screen.getByRole("listbox", { name: "Boxes in spatial reading order" });
     expect(within(list).getAllByRole("option").length).toBeLessThan(40);
+  });
+
+  it("hands over its save function together with the photo", () => {
+    const onSaveStateChange = vi.fn();
+    let readyWithPhoto = false;
+    function Page() {
+      useLayoutEffect(() => {
+        readyWithPhoto = onSaveStateChange.mock.calls.length > 0;
+      }, []);
+      return (
+        <AnnotationWorkspace fixture={DEMO_FIXTURE} onSaveStateChange={onSaveStateChange} />
+      );
+    }
+    render(<Page />);
+
+    expect(readyWithPhoto).toBe(true);
   });
 
   it("synchronizes canvas, list, details, and spatial keyboard navigation", () => {
