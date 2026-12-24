@@ -46,11 +46,14 @@ try {
         --output-file $auditRequirements
     Assert-NativeSuccess "Python dependency export"
 
+    # CVE-2026-137940 (Pillow) needs ImageMath, which nothing here uses, and has no fixed
+    # release. Remove this exception when Pillow publishes one.
     uv run pip-audit `
         --requirement $auditRequirements `
         --require-hashes `
         --disable-pip `
         --strict `
+        --ignore-vuln CVE-2026-137940 `
         --progress-spinner off
     Assert-NativeSuccess "Python dependency audit"
     $checks.python_dependency_audit = $true

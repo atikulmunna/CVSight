@@ -94,6 +94,10 @@ its pinned base with current security packages, and scans each resulting local i
 with pinned Trivy 0.74.0. Any fixable high or critical finding fails the command. The script requires network access and Docker.
 Passing evidence is retained locally at `benchmark-local/t039-security-report.json`.
 
+The Python audit has one exception, CVE-2026-137940 in Pillow. It can crash a program that
+uses `ImageMath`, which CVSight does not, and it has no fixed release yet. Remove the
+exception from the script when Pillow publishes one.
+
 The image build passes `--no-cache`, and that flag carries the gate's meaning. The base
 image is pinned by digest, so `--pull` never invalidates anything and Docker will reuse
 the `apt-get upgrade` layer from whenever it was first built. A cached layer stops
@@ -106,6 +110,11 @@ than trusting a locally cached build.
 
 The `security` workflow runs the same gate every Monday, so a new advisory fails a run
 even when nothing has changed in the repository.
+
+On 2026-12-24 the gate passed again after new advisories. The web image now builds Caddy
+2.11.9 with Go 1.26.12, `x/net` 0.64.0 and `klauspost/compress` 1.20.2, which removed seven
+high findings in the Caddy binary. `parse5` and `semver` were raised in the frontend
+lockfile. The Pillow exception above was added on the same day.
 
 On 2026-11-05 the gate found new advisories, all fixed by upgrades. Pillow moved from
 12.3.0 to 13.0.0. Vite moved to 8.3.6 and Vitest to 4.1.12, and `npm audit fix` raised

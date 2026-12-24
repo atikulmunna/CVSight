@@ -7,13 +7,17 @@ COPY frontend/ ./
 RUN npm run build
 
 # Custom Caddy: the standard modules plus sign-in rate limiting, built with a patched Go.
-FROM golang:1.26.10-alpine@sha256:a2012b4a1d1f9f7e9f44e0d39b805a901e856b1dd80b4e6ee4338db547050308 AS caddy
+FROM golang:1.26.12-alpine@sha256:4d2cf55d41880773be5cf6ad35fbdd53d3555d44e476a7892594482eac973bbe AS caddy
 RUN apk add --no-cache git
 WORKDIR /src
 COPY docker/web/caddy/main.go ./
+# Caddy 2.11.9 asks for older versions of the last two modules, which have known
+# vulnerabilities. Drop those lines once a Caddy release asks for these or newer.
 RUN go mod init cvsight/caddy \
     && go get github.com/caddyserver/caddy/v2@v2.11.9 \
         github.com/mholt/caddy-ratelimit@v0.1.0 \
+        github.com/klauspost/compress@v1.20.2 \
+        golang.org/x/net@v0.64.0 \
     && go mod tidy \
     && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /caddy .
 
