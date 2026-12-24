@@ -32,6 +32,7 @@ from shelfsight_api.sku_service import get_sku
 MODEL_AGREEMENT_IOU_THRESHOLD = 0.75
 MAX_LINEUP_ITEMS = 200
 MAX_LISTED_UNFINISHED_IMAGES = 20
+MAX_BULK_APPROVALS = 500
 
 RISK_REASONS: dict[str, tuple[str, int]] = {
     "annotation_flagged": ("Annotation is flagged", 120),
@@ -42,6 +43,8 @@ RISK_REASONS: dict[str, tuple[str, int]] = {
     "unknown_status": ("Product identity is Unknown or unassigned", 50),
     "manual_flag": ("Reviewer added a blocking flag", 120),
 }
+# Someone doubted these boxes, or they look like another SKU, so a group never covers them.
+OWN_DECISION_RISKS = frozenset({"annotation_flagged", "hard_pair_confusion", "manual_flag"})
 
 
 class ReviewVersionNotFoundError(ValueError):
@@ -54,6 +57,10 @@ class ReviewVersionFrozenError(ValueError):
 
 class ReviewAnnotationNotFoundError(ValueError):
     """Raised when an annotation is not active in the reviewed version."""
+
+
+class ReviewNeedsOwnDecisionError(ValueError):
+    """Raised when a bulk approval includes a flagged box or a hard pair."""
 
 
 class ReviewSignoffBlockedError(ValueError):
@@ -109,31 +116,80 @@ def record_review_decision(
     reviewer: str,
     note: str | None,
 ) -> dict[str, Any]:
+    expected_revisions = {annotation_id: expected_revision}
+    ((row, risk_codes),) = _rows_to_decide(connection, dataset_version_id, expected_revisions)
+    if decision == "flag" and "manual_flag" not in risk_codes:
+        risk_codes.append("manual_flag")
+    decision_row = _record_decision(
+        connection,
+        dataset_version_id,
+        row,
+        risk_codes,
+        decision,
+        reviewer,
+        {"note": note} if note is not None else {},
+    )
+    return {
+        "annotation": get_current_annotation(connection, annotation_id),
+        "decision": decision_row,
+    }
+
+
+def approve_review_items(
+    connection: Connection,
+    dataset_version_id: UUID,
+    expected_revisions: Mapping[UUID, int],
+    reviewer: str,
+) -> int:
+    """Approve several boxes, each with its own decision record, or none of them."""
+    targets = _rows_to_decide(connection, dataset_version_id, expected_revisions)
+    if any(OWN_DECISION_RISKS.intersection(risk_codes) for _, risk_codes in targets):
+        raise ReviewNeedsOwnDecisionError("flagged boxes and hard pairs need their own decision")
+    for row, risk_codes in targets:
+        _record_decision(
+            connection, dataset_version_id, row, risk_codes, "approve", reviewer, {"bulk": True}
+        )
+    return len(targets)
+
+
+def _rows_to_decide(
+    connection: Connection,
+    dataset_version_id: UUID,
+    expected_revisions: Mapping[UUID, int],
+) -> list[tuple[dict[str, Any], list[str]]]:
+    """The boxes at the revisions the reviewer saw, each with its current risk codes."""
     version = _version(connection, dataset_version_id, lock=True)
     if version["snapshot_at"] is not None:
         raise ReviewVersionFrozenError("signed review data is immutable")
 
-    row = _review_annotation(
+    rows = _current_annotation_rows(
         connection,
         dataset_version_id,
-        annotation_id,
+        _is_one_of(annotation_records.c.id, expected_revisions),
     )
-    if row is None:
+    if len(rows) != len(expected_revisions):
         raise ReviewAnnotationNotFoundError(
             "annotation is not active in this dataset version"
         )
-    if int(row["revision"]) != expected_revision:
+    if any(row["revision"] != expected_revisions[row["annotation_id"]] for row in rows):
         raise StaleAnnotationRevisionError("annotation revision is stale")
 
-    current_items = _review_items(connection, dataset_version_id, [row])
-    risk_codes = (
-        [reason["code"] for reason in current_items[0]["risk_reasons"]]
-        if current_items
-        else []
-    )
-    if decision == "flag" and "manual_flag" not in risk_codes:
-        risk_codes.append("manual_flag")
+    risk_codes = {
+        item["annotation_id"]: [reason["code"] for reason in item["risk_reasons"]]
+        for item in _review_items(connection, dataset_version_id, rows)
+    }
+    return [(row, risk_codes.get(row["annotation_id"], [])) for row in rows]
 
+
+def _record_decision(
+    connection: Connection,
+    dataset_version_id: UUID,
+    row: Mapping[str, Any],
+    risk_codes: list[str],
+    decision: Literal["approve", "flag"],
+    reviewer: str,
+    details: Mapping[str, Any],
+) -> dict[str, Any]:
     revision_values = copy_revision_values(row)
     revision_values["review_state"] = "accepted" if decision == "approve" else "flagged"
     revision_values["source"] = "human"
@@ -141,32 +197,29 @@ def record_review_decision(
         "actor": reviewer,
         "action": "qa_approve" if decision == "approve" else "qa_flag",
         "via": "api",
-        "reviewed_revision": expected_revision,
-        **({"note": note} if note is not None else {}),
+        "reviewed_revision": row["revision"],
+        **details,
     }
     new_revision = append_annotation_revision(
         connection,
-        annotation_id,
-        expected_revision,
+        row["annotation_id"],
+        row["revision"],
         revision_values,
     )
     decision_row = connection.execute(
         insert(review_decisions)
         .values(
             dataset_version_id=dataset_version_id,
-            annotation_id=annotation_id,
+            annotation_id=row["annotation_id"],
             annotation_revision=new_revision,
             decision="approved" if decision == "approve" else "flagged",
             risk_reasons=risk_codes,
             reviewer=reviewer,
-            note=note,
+            note=details.get("note"),
         )
         .returning(review_decisions)
     ).mappings().one()
-    return {
-        "annotation": get_current_annotation(connection, annotation_id),
-        "decision": dict(decision_row),
-    }
+    return dict(decision_row)
 
 
 def sign_off_dataset_version(
@@ -331,29 +384,16 @@ def _photo_progress(
 def _current_annotation_rows(
     connection: Connection,
     dataset_version_id: UUID,
+    *conditions: ColumnElement[bool],
 ) -> list[dict[str, Any]]:
     rows = connection.execute(
         _current_annotation_query().where(
             dataset_version_images.c.dataset_version_id == dataset_version_id,
             annotation_revisions.c.lifecycle_state == "verified",
+            *conditions,
         )
     ).mappings()
     return [dict(row) for row in rows]
-
-
-def _review_annotation(
-    connection: Connection,
-    dataset_version_id: UUID,
-    annotation_id: UUID,
-) -> dict[str, Any] | None:
-    row = connection.execute(
-        _current_annotation_query().where(
-            dataset_version_images.c.dataset_version_id == dataset_version_id,
-            annotation_records.c.id == annotation_id,
-            annotation_revisions.c.lifecycle_state == "verified",
-        )
-    ).mappings().one_or_none()
-    return dict(row) if row is not None else None
 
 
 def _current_annotation_query() -> Any:
@@ -423,6 +463,7 @@ def _review_items(
                 "source": row["source"],
                 "risk_score": sum(reason["weight"] for reason in reasons),
                 "risk_reasons": reasons,
+                "needs_own_decision": not OWN_DECISION_RISKS.isdisjoint(risk_codes),
                 "resolved": resolved,
                 "decision": decision,
             }

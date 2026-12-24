@@ -33,7 +33,7 @@ from shelfsight_api.models import (
     review_decisions,
     skus,
 )
-from shelfsight_api.review_service import _review_items
+from shelfsight_api.review_service import MAX_BULK_APPROVALS, _review_items
 
 client = TestClient(app)
 ACTOR_HEADERS = {"X-ShelfSight-Actor": "reviewer:test"}
@@ -324,6 +324,120 @@ def test_risk_queue_decisions_flags_and_signoff(
     assert len(revisions) == 8
     assert any(value.provenance.get("action") == "confirm_propagation" for value in revisions)
     assert any(value.provenance.get("action") == "qa_approve" for value in revisions)
+
+
+def test_bulk_approval_records_a_decision_for_every_box(
+    database_engine: Engine,
+    review_target: dict[str, UUID],
+) -> None:
+    version_id = review_target["version_id"]
+    second_id = _add_unknown_box(database_engine, review_target)
+    first_id = review_target["unknown_annotation_id"]
+    needs_own = {
+        item["annotation_id"]: item["needs_own_decision"] for item in _queue_items(version_id)
+    }
+    assert needs_own == {
+        str(review_target["propagated_annotation_id"]): True,
+        str(first_id): False,
+        str(second_id): False,
+    }
+
+    approved = _bulk_approve(version_id, {first_id: 2, second_id: 1})
+
+    assert approved.status_code == 200
+    assert approved.json() == {"approved_count": 2}
+    assert [item["annotation_id"] for item in _queue_items(version_id)] == [
+        str(review_target["propagated_annotation_id"])
+    ]
+    with database_engine.connect() as connection:
+        decisions = {
+            row["annotation_id"]: row
+            for row in connection.execute(
+                select(review_decisions).where(
+                    review_decisions.c.dataset_version_id == version_id
+                )
+            ).mappings()
+        }
+        provenance = connection.execute(
+            select(annotation_revisions.c.provenance).where(
+                annotation_revisions.c.annotation_id == second_id,
+                annotation_revisions.c.revision == 2,
+            )
+        ).scalar_one()
+    assert decisions[first_id]["annotation_revision"] == 3
+    assert decisions[first_id]["risk_reasons"] == ["low_agreement", "unknown_status"]
+    assert decisions[second_id]["annotation_revision"] == 2
+    assert decisions[second_id]["risk_reasons"] == ["unknown_status"]
+    assert {row["decision"] for row in decisions.values()} == {"approved"}
+    assert {row["reviewer"] for row in decisions.values()} == {"reviewer:test"}
+    assert provenance["action"] == "qa_approve"
+    assert provenance["reviewed_revision"] == 1
+    assert provenance["bulk"] is True
+
+
+@pytest.mark.parametrize(
+    ("other", "revision", "status_code", "code"),
+    [
+        ("propagated_annotation_id", 1, 409, "review_needs_own_decision"),
+        ("reviewer_flagged", 2, 409, "review_needs_own_decision"),
+        ("annotator_flagged", 2, 409, "review_needs_own_decision"),
+        ("clean_annotation_id", 9, 409, "stale_revision"),
+        ("missing", 1, 404, "review_item_not_found"),
+    ],
+)
+def test_bulk_approval_approves_nothing_when_one_box_cannot_be(
+    database_engine: Engine,
+    review_target: dict[str, UUID],
+    other: str,
+    revision: int,
+    status_code: int,
+    code: str,
+) -> None:
+    version_id = review_target["version_id"]
+    clean_id = review_target["clean_annotation_id"]
+    targets = {
+        **review_target,
+        "reviewer_flagged": clean_id,
+        "annotator_flagged": clean_id,
+        "missing": uuid4(),
+    }
+    if other == "reviewer_flagged":
+        _decide(version_id, clean_id, revision=1, decision="flag")
+    if other == "annotator_flagged":
+        with database_engine.begin() as connection:
+            flagged = _annotation_values(
+                x=90, width=8, sku_id=review_target["first_sku_id"], review_state="flagged"
+            )
+            update_image_annotation(connection, clean_id, 1, flagged, "annotator:test")
+    unknown_id = review_target["unknown_annotation_id"]
+
+    refused = _bulk_approve(version_id, {unknown_id: 2, targets[other]: revision})
+
+    assert refused.status_code == status_code
+    assert refused.json()["detail"]["code"] == code
+    item = next(
+        item for item in _queue_items(version_id) if item["annotation_id"] == str(unknown_id)
+    )
+    assert item["annotation_revision"] == 2
+    assert item["decision"] is None
+
+
+def test_bulk_approval_checks_its_size_and_version(
+    database_engine: Engine,
+    review_target: dict[str, UUID],
+) -> None:
+    version_id = review_target["version_id"]
+    assert _bulk_approve(version_id, {}).status_code == 422
+    too_many = {uuid4(): 1 for _ in range(MAX_BULK_APPROVALS + 1)}
+    assert _bulk_approve(version_id, too_many).status_code == 422
+
+    unknown = {review_target["unknown_annotation_id"]: 2}
+    assert _bulk_approve(uuid4(), unknown).status_code == 404
+    with database_engine.begin() as connection:
+        snapshot_dataset_version(connection, version_id)
+    frozen = _bulk_approve(version_id, unknown)
+    assert frozen.status_code == 409
+    assert frozen.json()["detail"]["code"] == "review_version_frozen"
 
 
 @pytest.mark.parametrize("change", ["accept", "edit"])
@@ -640,6 +754,34 @@ def _decide(
             },
         ),
     )
+
+
+def _bulk_approve(version_id: UUID, expected_revisions: Mapping[UUID, int]) -> Response:
+    return cast(
+        Response,
+        client.post(
+            f"/api/dataset-versions/{version_id}/review-items/bulk-approval",
+            headers=ACTOR_HEADERS,
+            json={
+                "items": [
+                    {"annotation_id": str(annotation_id), "expected_revision": revision}
+                    for annotation_id, revision in expected_revisions.items()
+                ]
+            },
+        ),
+    )
+
+
+def _add_unknown_box(engine: Engine, target: Mapping[str, UUID]) -> UUID:
+    annotation_id = uuid4()
+    with engine.begin() as connection:
+        create_annotation(
+            connection,
+            target["image_id"],
+            _annotation_values(x=40, width=8),
+            annotation_id=annotation_id,
+        )
+    return annotation_id
 
 
 def _insert_image(connection: Connection, dataset_id: UUID, image_id: UUID) -> None:
