@@ -1,13 +1,14 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any, Literal
 from uuid import UUID
 
-from sqlalchemy import Connection, and_, insert, select
+from sqlalchemy import ARRAY, ColumnElement, Connection, and_, any_, insert, literal, select
 
 from shelfsight_api.annotation_service import get_current_annotation
 from shelfsight_api.data_model import (
+    FINISHED_IMAGE_STATUSES,
     StaleAnnotationRevisionError,
     append_annotation_revision,
     copy_revision_values,
@@ -20,6 +21,7 @@ from shelfsight_api.models import (
     dataset_review_signoffs,
     dataset_version_images,
     dataset_versions,
+    identifier,
     images,
     propagation_suggestions,
     review_decisions,
@@ -29,6 +31,7 @@ from shelfsight_api.sku_service import get_sku
 
 MODEL_AGREEMENT_IOU_THRESHOLD = 0.75
 MAX_LINEUP_ITEMS = 200
+MAX_LISTED_UNFINISHED_IMAGES = 20
 
 RISK_REASONS: dict[str, tuple[str, int]] = {
     "annotation_flagged": ("Annotation is flagged", 120),
@@ -61,6 +64,14 @@ class ReviewSignoffBlockedError(ValueError):
         self.unresolved_count = unresolved_count
 
 
+class ReviewSignoffUnfinishedError(ValueError):
+    """Raised when the unfinished photos are not the ones the reviewer left out."""
+
+
+class ReviewSignoffEmptyError(ValueError):
+    """Raised when leaving out the unfinished photos would release none."""
+
+
 def list_review_queue(
     connection: Connection,
     dataset_version_id: UUID,
@@ -74,12 +85,19 @@ def list_review_queue(
             raise ReviewVersionFrozenError(
                 "dataset version was snapshotted before review sign-off"
             )
-        return _queue_response(dataset_version_id, [], signoff)
+        return {
+            **_queue_response(dataset_version_id, [], signoff),
+            **_photo_progress(_version_images(connection, dataset_version_id), []),
+        }
 
     rows = _current_annotation_rows(connection, dataset_version_id)
     items = _review_items(connection, dataset_version_id, rows)
     visible_items = items if include_resolved else [item for item in items if not item["resolved"]]
-    return _queue_response(dataset_version_id, visible_items, None, all_items=items)
+    photos = _version_images(connection, dataset_version_id)
+    return {
+        **_queue_response(dataset_version_id, visible_items, None, all_items=items),
+        **_photo_progress(photos, _unfinished(photos)),
+    }
 
 
 def record_review_decision(
@@ -155,7 +173,13 @@ def sign_off_dataset_version(
     connection: Connection,
     dataset_version_id: UUID,
     reviewer: str,
+    left_out_image_count: int = 0,
 ) -> dict[str, Any]:
+    """Freeze a version whose risk queue is clear and whose photos are all finished.
+
+    A reviewer can leave the unfinished photos out by sending how many they saw. A
+    different number now means the photos changed since, so nothing is signed.
+    """
     version = _version(connection, dataset_version_id, lock=True)
     existing = _signoff(connection, dataset_version_id)
     if existing is not None:
@@ -171,14 +195,24 @@ def sign_off_dataset_version(
     if unresolved_count:
         raise ReviewSignoffBlockedError(unresolved_count)
 
+    photos = _version_images(connection, dataset_version_id, lock=True)
+    unfinished_ids = {photo["id"] for photo in _unfinished(photos)}
+    if len(unfinished_ids) != left_out_image_count:
+        raise ReviewSignoffUnfinishedError("unfinished photos must be finished or left out")
+    if unfinished_ids and len(unfinished_ids) == len(photos):
+        raise ReviewSignoffEmptyError("a release needs at least one finished photo")
+
     snapshot_dataset_version(connection, dataset_version_id)
     signoff = connection.execute(
         insert(dataset_review_signoffs)
         .values(
             dataset_version_id=dataset_version_id,
             signed_by=reviewer,
-            reviewed_annotation_count=len(rows),
+            reviewed_annotation_count=sum(
+                row["image_id"] not in unfinished_ids for row in rows
+            ),
             risk_item_count=len(items),
+            left_out_image_count=left_out_image_count,
         )
         .returning(dataset_review_signoffs)
     ).mappings().one()
@@ -258,6 +292,42 @@ def _signoff(
     return dict(row) if row is not None else None
 
 
+def _version_images(
+    connection: Connection,
+    dataset_version_id: UUID,
+    *,
+    lock: bool = False,
+) -> list[dict[str, Any]]:
+    query = (
+        select(images.c.id, images.c.original_filename, images.c.status)
+        .join(dataset_version_images, dataset_version_images.c.image_id == images.c.id)
+        .where(dataset_version_images.c.dataset_version_id == dataset_version_id)
+        .order_by(images.c.original_filename, images.c.id)
+    )
+    if lock:
+        # An edit reopens its photo, so it waits here until the snapshot is taken.
+        query = query.with_for_update(read=True, of=images)
+    return [dict(row) for row in connection.execute(query).mappings()]
+
+
+def _unfinished(photos: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [photo for photo in photos if photo["status"] not in FINISHED_IMAGE_STATUSES]
+
+
+def _photo_progress(
+    photos: list[dict[str, Any]],
+    unfinished: list[dict[str, Any]],
+) -> dict[str, Any]:
+    return {
+        "image_count": len(photos),
+        "unfinished_image_count": len(unfinished),
+        "unfinished_images": [
+            {"image_id": photo["id"], "image_name": photo["original_filename"]}
+            for photo in unfinished[:MAX_LISTED_UNFINISHED_IMAGES]
+        ],
+    }
+
+
 def _current_annotation_rows(
     connection: Connection,
     dataset_version_id: UUID,
@@ -330,13 +400,10 @@ def _review_items(
     items = []
     for row in rows:
         annotation_id = UUID(str(row["annotation_id"]))
-        key = (annotation_id, int(row["revision"]))
-        decision = decisions.get(key)
-        risk_codes = _risk_codes(row, models.get(annotation_id), suggestions, seed_skus)
-        if decision is not None:
-            for code in decision["risk_reasons"]:
-                if code in RISK_REASONS and code not in risk_codes:
-                    risk_codes.append(code)
+        revision = int(row["revision"])
+        decision = _standing_decision(decisions.get(annotation_id), revision)
+        current_risks = _risk_codes(row, models.get(annotation_id), suggestions, seed_skus)
+        risk_codes = list(dict.fromkeys(current_risks + _decided_risks(decision, revision)))
         if not risk_codes:
             continue
         reasons = [_risk_reason(code) for code in risk_codes]
@@ -344,7 +411,7 @@ def _review_items(
         items.append(
             {
                 "annotation_id": annotation_id,
-                "annotation_revision": int(row["revision"]),
+                "annotation_revision": revision,
                 "image_id": row["image_id"],
                 "image_name": row["original_filename"],
                 "image_url": f"/api/images/{row['image_id']}/media/canonical",
@@ -362,6 +429,27 @@ def _review_items(
         items,
         key=lambda item: (-int(item["risk_score"]), str(item["annotation_id"])),
     )
+
+
+def _standing_decision(
+    latest: dict[str, Any] | None,
+    revision: int,
+) -> dict[str, Any] | None:
+    """A flag stands until a reviewer decides again. An approval covers one revision."""
+    if latest is None:
+        return None
+    if latest["decision"] == "flagged" or latest["annotation_revision"] == revision:
+        return latest
+    return None
+
+
+def _decided_risks(decision: Mapping[str, Any] | None, revision: int) -> list[str]:
+    if decision is None:
+        return []
+    if decision["annotation_revision"] == revision:
+        return [code for code in decision["risk_reasons"] if code in RISK_REASONS]
+    # The box changed after the flag, which may have removed the other risks.
+    return ["manual_flag"]
 
 
 def _risk_codes(
@@ -388,6 +476,15 @@ def _risk_codes(
     return codes
 
 
+def _is_one_of(column: ColumnElement[UUID], ids: Iterable[UUID]) -> ColumnElement[bool]:
+    """Match a column against any number of IDs, sent to PostgreSQL as one array.
+
+    IN sends one parameter per ID, and a query accepts at most 65,535 of them, fewer
+    than the boxes a large version holds.
+    """
+    return column == any_(literal(list(ids), ARRAY(identifier)))
+
+
 def _first_model_revisions(
     connection: Connection,
     annotation_ids: list[UUID],
@@ -395,7 +492,7 @@ def _first_model_revisions(
     rows = connection.execute(
         select(annotation_revisions)
         .where(
-            annotation_revisions.c.annotation_id.in_(annotation_ids),
+            _is_one_of(annotation_revisions.c.annotation_id, annotation_ids),
             annotation_revisions.c.source == "model",
         )
         .order_by(annotation_revisions.c.annotation_id, annotation_revisions.c.revision)
@@ -420,7 +517,7 @@ def _hard_pair_suggestions(
         return set()
     hard_pair_ids = connection.execute(
         select(propagation_suggestions.c.id).where(
-            propagation_suggestions.c.id.in_(by_suggestion),
+            _is_one_of(propagation_suggestions.c.id, by_suggestion),
             propagation_suggestions.c.risk_reason == "hard_pair",
         )
     ).scalars()
@@ -448,7 +545,7 @@ def _seed_skus(
                 annotation_revisions.c.revision == annotation_records.c.current_revision,
             ),
         )
-        .where(annotation_records.c.id.in_(seed_ids))
+        .where(_is_one_of(annotation_records.c.id, seed_ids))
     )
     return {UUID(str(annotation_id)): sku_id for annotation_id, sku_id in values}
 
@@ -457,20 +554,17 @@ def _latest_decisions(
     connection: Connection,
     dataset_version_id: UUID,
     annotation_ids: list[UUID],
-) -> dict[tuple[UUID, int], dict[str, Any]]:
+) -> dict[UUID, dict[str, Any]]:
+    # Every decision writes a new revision, so the highest one is the latest.
     rows = connection.execute(
         select(review_decisions)
         .where(
             review_decisions.c.dataset_version_id == dataset_version_id,
-            review_decisions.c.annotation_id.in_(annotation_ids),
+            _is_one_of(review_decisions.c.annotation_id, annotation_ids),
         )
-        .order_by(review_decisions.c.created_at.desc(), review_decisions.c.id.desc())
+        .order_by(review_decisions.c.annotation_revision)
     ).mappings()
-    decisions: dict[tuple[UUID, int], dict[str, Any]] = {}
-    for row in rows:
-        key = (UUID(str(row["annotation_id"])), int(row["annotation_revision"]))
-        decisions.setdefault(key, dict(row))
-    return decisions
+    return {UUID(str(row["annotation_id"])): dict(row) for row in rows}
 
 
 def _has_seed_conflict(

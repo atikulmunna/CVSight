@@ -16,6 +16,7 @@ from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile, ZipInfo
 from PIL import Image
 from sqlalchemy import Connection, select
 
+from shelfsight_api.data_model import FINISHED_IMAGE_STATUSES
 from shelfsight_api.dataset_formats import ExportBox, ExportImage, write_dataset
 from shelfsight_api.export_split import (
     SPLIT_BOUNDARY_KEYS,
@@ -31,6 +32,7 @@ from shelfsight_api.media import (
     read_canonical_media,
 )
 from shelfsight_api.models import (
+    dataset_review_signoffs,
     dataset_snapshot_annotations,
     dataset_snapshot_images,
     dataset_snapshot_skus,
@@ -82,6 +84,7 @@ class SnapshotData:
     images: list[dict[str, Any]]
     annotations: list[dict[str, Any]]
     skus: dict[UUID, dict[str, Any]]
+    left_out_image_count: int = 0
 
 
 def build_detection_export(
@@ -425,6 +428,7 @@ def load_snapshot(
     connection: Connection,
     dataset_version_id: UUID,
 ) -> SnapshotData:
+    """A frozen version's content, without the photos its reviewer left out at sign-off."""
     version = connection.execute(
         select(
             dataset_snapshots.c.dataset_id,
@@ -436,7 +440,12 @@ def load_snapshot(
     if version is None:
         raise ExportVersionNotFrozenError("dataset version must be snapshotted")
 
-    image_rows = connection.execute(
+    left_out_image_count = connection.execute(
+        select(dataset_review_signoffs.c.left_out_image_count).where(
+            dataset_review_signoffs.c.dataset_version_id == dataset_version_id
+        )
+    ).scalar_one_or_none() or 0
+    image_query = (
         select(
             dataset_snapshot_images.c.image_id.label("id"),
             dataset_snapshot_images.c.canonical_media_key,
@@ -449,7 +458,13 @@ def load_snapshot(
         )
         .where(dataset_snapshot_images.c.dataset_version_id == dataset_version_id)
         .order_by(dataset_snapshot_images.c.image_id)
-    ).mappings()
+    )
+    if left_out_image_count:
+        image_query = image_query.where(
+            dataset_snapshot_images.c.status.in_(FINISHED_IMAGE_STATUSES)
+        )
+    image_rows = [dict(row) for row in connection.execute(image_query).mappings()]
+    image_ids = {row["id"] for row in image_rows}
     annotation_rows = connection.execute(
         select(dataset_snapshot_annotations)
         .where(dataset_snapshot_annotations.c.dataset_version_id == dataset_version_id)
@@ -466,12 +481,13 @@ def load_snapshot(
         snapshot_at=version.snapshot_at,
         schema_version=str(version.schema_version),
         content_sha256=str(version.content_sha256),
-        images=[dict(row) for row in image_rows],
-        annotations=[dict(row) for row in annotation_rows],
+        images=image_rows,
+        annotations=[dict(row) for row in annotation_rows if row["image_id"] in image_ids],
         skus={
             UUID(str(row["sku_id"])): {**dict(row), "id": row["sku_id"]}
             for row in sku_rows
         },
+        left_out_image_count=left_out_image_count,
     )
 
 
@@ -699,7 +715,14 @@ def _manifest_bytes(
             "snapshot_schema_version": snapshot.schema_version,
             "snapshot_content_sha256": snapshot.content_sha256,
             "files": files,
-            "counts": dict(counts),
+            "counts": {
+                **counts,
+                **(
+                    {"left_out_images": snapshot.left_out_image_count}
+                    if snapshot.left_out_image_count
+                    else {}
+                ),
+            },
             "policies": dict(policies),
         }
     )

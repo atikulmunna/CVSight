@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from typing import Any, cast
 from uuid import UUID, uuid4
 
@@ -10,6 +10,12 @@ from httpx import Response
 from sqlalchemy import Connection, Engine, delete, insert, select, update
 from sqlalchemy.exc import IntegrityError
 
+from shelfsight_api.annotation_service import (
+    accept_image_annotation,
+    assign_annotation_sku,
+    reject_image_annotation,
+    update_image_annotation,
+)
 from shelfsight_api.app import app
 from shelfsight_api.data_model import (
     append_annotation_revision,
@@ -27,6 +33,7 @@ from shelfsight_api.models import (
     review_decisions,
     skus,
 )
+from shelfsight_api.review_service import _review_items
 
 client = TestClient(app)
 ACTOR_HEADERS = {"X-ShelfSight-Actor": "reviewer:test"}
@@ -313,6 +320,282 @@ def test_risk_queue_decisions_flags_and_signoff(
     assert len(revisions) == 8
     assert any(value.provenance.get("action") == "confirm_propagation" for value in revisions)
     assert any(value.provenance.get("action") == "qa_approve" for value in revisions)
+
+
+@pytest.mark.parametrize("change", ["accept", "edit"])
+def test_reviewer_flag_blocks_signoff_until_a_reviewer_approves(
+    database_engine: Engine,
+    review_target: dict[str, UUID],
+    change: str,
+) -> None:
+    version_id = review_target["version_id"]
+    box_id = review_target["clean_annotation_id"]
+    for annotation_id, revision in (
+        (review_target["propagated_annotation_id"], 1),
+        (review_target["unknown_annotation_id"], 2),
+    ):
+        _decide(version_id, annotation_id, revision=revision, decision="approve")
+    _decide(version_id, box_id, revision=1, decision="flag", note="Check edge alignment")
+
+    with database_engine.begin() as connection:
+        if change == "accept":
+            accept_image_annotation(connection, box_id, 2, "annotator:test")
+        else:
+            moved = _annotation_values(x=88, width=8, sku_id=review_target["first_sku_id"])
+            update_image_annotation(connection, box_id, 2, moved, "annotator:test")
+
+    (item,) = _queue_items(version_id)
+    assert item["annotation_id"] == str(box_id)
+    assert item["annotation_revision"] == 3
+    assert item["resolved"] is False
+    assert [reason["code"] for reason in item["risk_reasons"]] == ["manual_flag"]
+    assert item["decision"]["note"] == "Check edge alignment"
+    blocked = _sign_off(version_id)
+    assert blocked.status_code == 409
+    assert blocked.json()["detail"]["code"] == "review_signoff_blocked"
+
+    approved = _decide(version_id, box_id, revision=3, decision="approve")
+    assert approved.status_code == 200
+    assert approved.json()["decision"]["risk_reasons"] == ["manual_flag"]
+    assert _queue_items(version_id) == []
+
+    with database_engine.begin() as connection:
+        moved = _annotation_values(x=86, width=8, sku_id=review_target["first_sku_id"])
+        update_image_annotation(connection, box_id, 4, moved, "annotator:test")
+    assert _queue_items(version_id) == []
+
+
+def test_reviewer_flag_drops_risks_the_correction_removed(
+    database_engine: Engine,
+    review_target: dict[str, UUID],
+) -> None:
+    version_id = review_target["version_id"]
+    box_id = review_target["unknown_annotation_id"]
+    flagged = _decide(version_id, box_id, revision=2, decision="flag")
+    assert "unknown_status" in flagged.json()["decision"]["risk_reasons"]
+
+    with database_engine.begin() as connection:
+        accept_image_annotation(connection, box_id, 3, "annotator:test")
+        assign_annotation_sku(
+            connection, box_id, 4, review_target["first_sku_id"], "annotator:test"
+        )
+
+    item = next(
+        item for item in _queue_items(version_id) if item["annotation_id"] == str(box_id)
+    )
+    assert [reason["code"] for reason in item["risk_reasons"]] == [
+        "low_agreement",
+        "manual_flag",
+    ]
+
+
+def test_rejected_boxes_and_annotator_flags_leave_the_queue(
+    database_engine: Engine,
+    review_target: dict[str, UUID],
+) -> None:
+    version_id = review_target["version_id"]
+    rejected_id = review_target["clean_annotation_id"]
+    self_flagged_id = review_target["seed_annotation_id"]
+    _decide(version_id, rejected_id, revision=1, decision="flag")
+    with database_engine.begin() as connection:
+        flagged = _annotation_values(
+            x=5, sku_id=review_target["second_sku_id"], review_state="flagged"
+        )
+        update_image_annotation(connection, self_flagged_id, 2, flagged, "annotator:test")
+    queued = {item["annotation_id"] for item in _queue_items(version_id)}
+    assert {str(rejected_id), str(self_flagged_id)} <= queued
+
+    with database_engine.begin() as connection:
+        reject_image_annotation(connection, rejected_id, 2, "annotator:test", None)
+        accept_image_annotation(connection, self_flagged_id, 3, "annotator:test")
+
+    queued = {item["annotation_id"] for item in _queue_items(version_id)}
+    assert not {str(rejected_id), str(self_flagged_id)} & queued
+
+
+@pytest.fixture
+def photo_version(
+    database_engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> Iterator[Callable[[list[str]], tuple[UUID, list[UUID]]]]:
+    """Creates an open version holding one photo per status, each with one clean box."""
+    monkeypatch.setattr("shelfsight_api.review_api.get_engine", lambda: database_engine)
+    dataset_ids: list[UUID] = []
+    sku_id = uuid4()
+    with database_engine.begin() as connection:
+        connection.execute(insert(skus).values(id=sku_id, name=f"Photo SKU {sku_id}"))
+
+    def create(statuses: list[str]) -> tuple[UUID, list[UUID]]:
+        dataset_id, version_id = uuid4(), uuid4()
+        dataset_ids.append(dataset_id)
+        image_ids = [uuid4() for _ in statuses]
+        with database_engine.begin() as connection:
+            connection.execute(
+                insert(datasets).values(id=dataset_id, name=f"photos-{dataset_id}")
+            )
+            connection.execute(
+                insert(dataset_versions).values(id=version_id, dataset_id=dataset_id)
+            )
+            for index, (image_id, status) in enumerate(zip(image_ids, statuses, strict=True)):
+                _insert_image(connection, dataset_id, image_id)
+                connection.execute(
+                    update(images)
+                    .where(images.c.id == image_id)
+                    .values(status=status, original_filename=f"photo-{index:02}.png")
+                )
+                connection.execute(
+                    insert(dataset_version_images).values(
+                        dataset_id=dataset_id,
+                        dataset_version_id=version_id,
+                        image_id=image_id,
+                    )
+                )
+                create_annotation(connection, image_id, _annotation_values(x=5, sku_id=sku_id))
+        return version_id, image_ids
+
+    yield create
+
+    with database_engine.begin() as connection:
+        connection.execute(delete(datasets).where(datasets.c.id.in_(dataset_ids)))
+        connection.execute(delete(skus).where(skus.c.id == sku_id))
+
+
+def test_signoff_stops_at_unfinished_photos_until_they_are_left_out(
+    database_engine: Engine,
+    photo_version: Callable[[list[str]], tuple[UUID, list[UUID]]],
+) -> None:
+    version_id, image_ids = photo_version(
+        ["reviewed", "labeled", "in_progress", "pre_labeled", "unlabeled"]
+    )
+
+    queue = client.get(f"/api/dataset-versions/{version_id}/review-queue").json()
+    assert queue["unresolved_count"] == 0
+    assert queue["image_count"] == 5
+    assert queue["unfinished_image_count"] == 3
+    assert queue["unfinished_images"] == [
+        {"image_id": str(image_ids[index]), "image_name": f"photo-{index:02}.png"}
+        for index in (2, 3, 4)
+    ]
+
+    refused = _sign_off(version_id)
+    outdated = _sign_off(version_id, left_out_image_count=2)
+    assert refused.status_code == outdated.status_code == 409
+    assert refused.json()["detail"]["code"] == "review_signoff_unfinished"
+    assert outdated.json()["detail"]["code"] == "review_signoff_unfinished"
+    assert _snapshot_at(database_engine, version_id) is None
+
+    signed = _sign_off(version_id, left_out_image_count=3)
+    assert signed.status_code == 200
+    assert signed.json()["left_out_image_count"] == 3
+    assert signed.json()["reviewed_annotation_count"] == 2
+
+    after = client.get(f"/api/dataset-versions/{version_id}/review-queue").json()
+    assert after["status"] == "signed"
+    assert after["unfinished_image_count"] == 0
+    assert after["unfinished_images"] == []
+
+
+def test_signoff_needs_no_count_once_every_photo_is_finished(
+    database_engine: Engine,
+    photo_version: Callable[[list[str]], tuple[UUID, list[UUID]]],
+) -> None:
+    version_id, image_ids = photo_version(["reviewed", "in_progress"])
+    with database_engine.begin() as connection:
+        connection.execute(
+            update(images).where(images.c.id == image_ids[1]).values(status="reviewed")
+        )
+
+    # The reviewer saw one unfinished photo, but it has been finished since.
+    outdated = _sign_off(version_id, left_out_image_count=1)
+    signed = _sign_off(version_id)
+
+    assert outdated.status_code == 409
+    assert outdated.json()["detail"]["code"] == "review_signoff_unfinished"
+    assert signed.status_code == 200
+    assert signed.json()["left_out_image_count"] == 0
+
+
+def test_signoff_cannot_leave_out_every_photo(
+    database_engine: Engine,
+    photo_version: Callable[[list[str]], tuple[UUID, list[UUID]]],
+) -> None:
+    version_id, _ = photo_version(["in_progress", "unlabeled"])
+
+    empty = _sign_off(version_id, left_out_image_count=2)
+    negative = _sign_off(version_id, left_out_image_count=-1)
+
+    assert empty.status_code == 409
+    assert empty.json()["detail"]["code"] == "review_signoff_empty"
+    assert negative.status_code == 422
+    assert _snapshot_at(database_engine, version_id) is None
+
+
+def test_review_queue_lists_a_bounded_number_of_unfinished_photos(
+    photo_version: Callable[[list[str]], tuple[UUID, list[UUID]]],
+) -> None:
+    version_id, _ = photo_version(["unlabeled"] * 22)
+
+    queue = client.get(f"/api/dataset-versions/{version_id}/review-queue").json()
+
+    assert queue["unfinished_image_count"] == 22
+    assert len(queue["unfinished_images"]) == 20
+
+
+def _sign_off(version_id: UUID, *, left_out_image_count: int | None = None) -> Response:
+    # Without a count the request has no body, as callers sent it before the option existed.
+    body = None
+    if left_out_image_count is not None:
+        body = {"left_out_image_count": left_out_image_count}
+    return cast(
+        Response,
+        client.post(
+            f"/api/dataset-versions/{version_id}/review-signoff",
+            headers=ACTOR_HEADERS,
+            json=body,
+        ),
+    )
+
+
+def _queue_items(version_id: UUID) -> list[dict[str, Any]]:
+    response = client.get(f"/api/dataset-versions/{version_id}/review-queue")
+    assert response.status_code == 200
+    return cast(list[dict[str, Any]], response.json()["items"])
+
+
+def _snapshot_at(engine: Engine, version_id: UUID) -> Any:
+    with engine.connect() as connection:
+        return connection.execute(
+            select(dataset_versions.c.snapshot_at).where(dataset_versions.c.id == version_id)
+        ).scalar_one()
+
+
+def test_risk_lookups_handle_more_boxes_than_postgresql_has_parameters(
+    database_engine: Engine,
+) -> None:
+    # PostgreSQL accepts 65,535 parameters per query. Each box names its own seed and
+    # suggestion, so all four risk lookups run over the full count.
+    box_count = 70_000
+    rows = [
+        {
+            **_annotation_values(
+                x=5,
+                source="propagated",
+                provenance={"seed_annotation_id": str(uuid4()), "suggestion_id": str(uuid4())},
+            ),
+            "annotation_id": uuid4(),
+            "revision": 1,
+            "image_id": uuid4(),
+            "original_filename": "shelf.png",
+            "sku_is_unknown": None,
+        }
+        for _ in range(box_count)
+    ]
+
+    with database_engine.connect() as connection:
+        items = _review_items(connection, uuid4(), rows)
+
+    assert len(items) == box_count
+    assert not any(item["resolved"] for item in items)
 
 
 def test_missing_and_pre_frozen_review_versions_are_rejected(

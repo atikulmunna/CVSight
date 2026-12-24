@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, delete, func, insert, select
+from sqlalchemy import Engine, delete, func, insert, select, update
 
 from shelfsight_api.app import app
 from shelfsight_api.data_model import create_annotation
@@ -210,6 +210,40 @@ def test_detection_writer_deduplicates_exact_results_but_keeps_dense_neighbors(
     assert proposals[0]["provenance"]["configuration"]["inference_strategy"] == "full_image"
     assert human_revision == 1
     assert image_status == "pre_labeled"
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        ("unlabeled", "pre_labeled"),
+        ("labeled", "pre_labeled"),
+        ("reviewed", "pre_labeled"),
+        ("in_progress", "in_progress"),
+    ],
+)
+def test_new_proposals_reopen_a_finished_photo(
+    database_engine: Engine,
+    prelabel_target: tuple[UUID, UUID, UUID],
+    status: str,
+    expected: str,
+) -> None:
+    _, image_id, _ = prelabel_target
+    with database_engine.begin() as connection:
+        connection.execute(update(images).where(images.c.id == image_id).values(status=status))
+    definitions = model_job_definitions(
+        ModelService({"known_sku_detector": DenseDetector()}, _resolver(image_id)),
+        {"detect": write_detection_proposals},
+    )
+    _enqueue_detect(database_engine, image_id, f"reopen-{status}", f"request-{status}")
+
+    assert JobWorker(
+        database_engine, "prelabel-worker", {"detect": definitions["detect"]}
+    ).run_once()
+
+    with database_engine.connect() as connection:
+        assert connection.execute(
+            select(images.c.status).where(images.c.id == image_id)
+        ).scalar_one() == expected
 
 
 def test_invalid_candidate_rolls_back_one_image_without_blocking_another(

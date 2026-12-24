@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Query, status
-from pydantic import BaseModel, Field, PositiveInt, field_validator
+from pydantic import BaseModel, Field, NonNegativeInt, PositiveInt, field_validator
 from sqlalchemy.exc import SQLAlchemyError
 
 from shelfsight_api.annotation_api import AnnotationResponse
@@ -16,6 +16,8 @@ from shelfsight_api.database import get_engine
 from shelfsight_api.review_service import (
     ReviewAnnotationNotFoundError,
     ReviewSignoffBlockedError,
+    ReviewSignoffEmptyError,
+    ReviewSignoffUnfinishedError,
     ReviewVersionFrozenError,
     ReviewVersionNotFoundError,
     list_review_queue,
@@ -78,6 +80,17 @@ class ReviewSignoffResponse(BaseModel):
     signed_at: datetime
     reviewed_annotation_count: int
     risk_item_count: int
+    left_out_image_count: int
+
+
+class ReviewSignoffRequest(BaseModel):
+    # The number of unfinished photos the reviewer saw and chose to leave out.
+    left_out_image_count: NonNegativeInt = 0
+
+
+class UnfinishedImageResponse(BaseModel):
+    image_id: UUID
+    image_name: str
 
 
 class ReviewQueueResponse(BaseModel):
@@ -88,6 +101,10 @@ class ReviewQueueResponse(BaseModel):
     resolved_count: int
     items: list[ReviewItemResponse]
     signoff: ReviewSignoffResponse | None
+    image_count: int
+    unfinished_image_count: int
+    # The first few unfinished photos, in name order.
+    unfinished_images: list[UnfinishedImageResponse]
 
 
 class ReviewDecisionRequest(BaseModel):
@@ -213,10 +230,16 @@ def review_decision(
 def review_signoff(
     dataset_version_id: UUID,
     actor: ReviewerActor,
+    request: ReviewSignoffRequest | None = None,
 ) -> ReviewSignoffResponse:
     try:
         with get_engine().begin() as connection:
-            result = sign_off_dataset_version(connection, dataset_version_id, actor)
+            result = sign_off_dataset_version(
+                connection,
+                dataset_version_id,
+                actor,
+                request.left_out_image_count if request else 0,
+            )
         return ReviewSignoffResponse.model_validate(result)
     except Exception as error:
         _raise_review_error(error)
@@ -259,6 +282,18 @@ def _raise_review_error(error: Exception) -> None:
             status.HTTP_409_CONFLICT,
             "review_signoff_blocked",
             "resolve all blocking review items before sign-off",
+        ) from error
+    if isinstance(error, ReviewSignoffUnfinishedError):
+        raise api_error(
+            status.HTTP_409_CONFLICT,
+            "review_signoff_unfinished",
+            "finish every photo, or leave out the current number of unfinished photos",
+        ) from error
+    if isinstance(error, ReviewSignoffEmptyError):
+        raise api_error(
+            status.HTTP_409_CONFLICT,
+            "review_signoff_empty",
+            str(error),
         ) from error
     if isinstance(error, SQLAlchemyError):
         raise api_error(

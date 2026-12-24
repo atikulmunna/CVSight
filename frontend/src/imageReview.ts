@@ -37,6 +37,15 @@ export async function markImageReviewed(
   }
 }
 
+const UNSAVED_LABELS: Record<Exclude<SaveStatus, "saved">, string> = {
+  saving: "Saving changes",
+  offline: "Waiting for connection",
+  error: "Changes not saved",
+  "signed out": "Sign in to save changes",
+  refused: "Resolve refused changes",
+  conflict: "Resolve save conflict",
+};
+
 // The server refuses review while any box is undecided, so the button explains what
 // is still in the way instead of failing after the click.
 export function reviewButtonState(
@@ -57,13 +66,9 @@ export function reviewButtonState(
     ? "Image reviewed"
     : unresolvedCount > 0
       ? `${unresolvedCount} decisions remaining`
-      : saveStatus === "saving"
-        ? "Saving changes"
-        : saveStatus === "conflict"
-          ? "Resolve save conflict"
-          : saveStatus === "offline"
-            ? "Waiting for connection"
-            : readyLabel;
+      : saveStatus === "saved"
+        ? readyLabel
+        : UNSAVED_LABELS[saveStatus];
   return {
     enabled: !busy && !reviewed && unresolvedCount === 0 && saveStatus === "saved",
     label,

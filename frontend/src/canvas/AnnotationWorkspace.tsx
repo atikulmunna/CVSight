@@ -79,10 +79,14 @@ type AnnotationWorkspaceProps = {
   fixture: CanvasFixture;
   mode?: "verify" | "assign";
   purpose?: "annotation" | "gap-review";
+  // The saved annotation to open on. When it is not on the photo nothing is selected,
+  // so a decision never lands on a different box.
+  openOnAnnotationId?: string;
   onAnnotationsChange?: (annotations: AnnotationBox[]) => void;
   onSaveStateChange?: (
     status: SaveStatus,
-    flush: () => Promise<void>,
+    // Resolves to whether the server has every edit.
+    flush: () => Promise<boolean>,
   ) => void;
   // Shows the canvas performance check, a tool for measuring the canvas itself.
   measuring?: boolean;
@@ -97,6 +101,7 @@ export function AnnotationWorkspace({
   fixture,
   mode = "verify",
   purpose = "annotation",
+  openOnAnnotationId,
   onAnnotationsChange,
   onSaveStateChange,
   measuring = false,
@@ -144,14 +149,19 @@ export function AnnotationWorkspace({
       ),
     [workspaceAnnotations],
   );
-  const [selection, setSelection] = useState<Selection>(() =>
-    selectOnly(
+  const [selection, setSelection] = useState<Selection>(() => {
+    if (openOnAnnotationId) {
+      return selectOnly(
+        orderedAnnotations.find((box) => box.serverId === openOnAnnotationId)?.id ?? null,
+      );
+    }
+    return selectOnly(
       (isGapReview
         ? orderedAnnotations.find((box) => !isResolvedAnnotation(box))
         : orderedAnnotations[0]
       )?.id ?? orderedAnnotations[0]?.id ?? null,
-    ),
-  );
+    );
+  });
   const selectedId = selection.primary;
   const setSelectedId = useCallback(
     (id: string | null) => setSelection(selectOnly(id)),
@@ -1018,6 +1028,10 @@ export function AnnotationWorkspace({
           conflict={autosave.conflict}
           onUseServer={autosave.useServerVersion}
           onKeepLocal={autosave.keepLocalVersion}
+          refused={autosave.refused}
+          onShowBox={selectAnnotation}
+          onDiscard={autosave.discardRefused}
+          onRetry={autosave.retryRefused}
         />
         <DisplayPanel
           settings={display}

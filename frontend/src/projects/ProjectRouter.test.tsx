@@ -245,6 +245,9 @@ describe("ProjectRouter", () => {
               total_risk_items: 0,
               unresolved_count: 0,
               resolved_count: 0,
+              image_count: 24,
+              unfinished_image_count: 0,
+              unfinished_images: [],
               items: [],
               signoff: null,
             }),
@@ -309,6 +312,9 @@ describe("ProjectRouter", () => {
               total_risk_items: 0,
               unresolved_count: 0,
               resolved_count: 0,
+              image_count: 24,
+              unfinished_image_count: 0,
+              unfinished_images: [],
               items: [],
               signoff: null,
             }),
@@ -567,6 +573,7 @@ describe("ProjectRouter", () => {
             total_risk_items: 12,
             unresolved_count: 2,
             resolved_count: 10,
+            unfinished_image_count: 1,
           }));
         }
         throw new Error(`unexpected request: ${url}`);
@@ -583,7 +590,11 @@ describe("ProjectRouter", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Versions" }));
     expect(await screen.findByRole("heading", { name: "Versions and releases" })).toBeInTheDocument();
     expect(screen.getByText("2 unresolved")).toBeInTheDocument();
-    expect(screen.getByText("10 of 12 risk items resolved.")).toBeInTheDocument();
+    expect(
+      screen.getByText("10 of 12 risk items resolved. 1 photo is unfinished."),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/2 unfinished photos left out/)).toBeInTheDocument();
+    expect(screen.getByText("22", { selector: ".release-version-facts strong" })).toBeInTheDocument();
     expect(screen.getByText(/reviewer:qa/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Detection ZIP/ })).toHaveAttribute(
       "href",
@@ -592,7 +603,10 @@ describe("ProjectRouter", () => {
     expect(window.location.pathname).toBe(`/projects/${PROJECT_ID}/versions`);
   });
 
-  it("starts the next working version from an immutable release", async () => {
+  it.each([
+    [0, "Ready for sign-off"],
+    [5, "5 unfinished photos"],
+  ])("starts the next working version with %i unfinished photos", async (unfinishedPhotos, label) => {
     const RELEASE_ID = "44444444-4444-4444-8444-444444444444";
     const frozenProject = {
       ...PROJECT,
@@ -628,6 +642,7 @@ describe("ProjectRouter", () => {
             total_risk_items: 0,
             unresolved_count: 0,
             resolved_count: 0,
+            unfinished_image_count: unfinishedPhotos,
           }));
         }
         throw new Error(`unexpected request: ${url}`);
@@ -642,7 +657,7 @@ describe("ProjectRouter", () => {
     );
 
     fireEvent.click(await screen.findByRole("button", { name: "Start next working version" }));
-    expect(await screen.findByText("Ready for sign-off")).toBeInTheDocument();
+    expect(await screen.findByText(label)).toBeInTheDocument();
     expect(screen.getByText("Working version open")).toBeInTheDocument();
   });
 
@@ -713,6 +728,7 @@ function versionResponse(
       signed_at: "2026-08-31T08:00:00Z",
       reviewed_annotation_count: 180,
       risk_item_count: 12,
+      left_out_image_count: 2,
     } : null,
     export_types: status === "released" ? ["detection"] : [],
   };

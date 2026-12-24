@@ -30,6 +30,7 @@ function version(id: string, status: "working" | "released") {
             signed_at: "2026-09-21T08:00:00Z",
             reviewed_annotation_count: 10,
             risk_item_count: 1,
+            left_out_image_count: 0,
             snapshot_content_sha256: "d".repeat(64),
           }
         : null,

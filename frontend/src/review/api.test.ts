@@ -25,6 +25,11 @@ describe("review API", () => {
       "propagated_origin",
     ]);
     expect(queue.unresolvedCount).toBe(1);
+    expect(queue).toMatchObject({
+      imageCount: 5,
+      unfinishedImageCount: 1,
+      unfinishedImages: [{ imageId: IMAGE_ID, imageName: "unfinished.jpg" }],
+    });
 
     let capturedRequest: RequestInit | undefined;
     const decisionFetcher: typeof fetch = async (_input, request) => {
@@ -56,9 +61,28 @@ describe("review API", () => {
     await expect(
       signOffReview(
         VERSION_ID,
+        0,
         async () => response({ detail: { code: "review_signoff_blocked" } }, 409),
       ),
     ).rejects.toEqual(new ReviewApiError(409, "review_signoff_blocked"));
+  });
+
+  it("signs off with the number of photos left out", async () => {
+    let body: unknown;
+    const signoff = await signOffReview(VERSION_ID, 3, async (_input, request) => {
+      body = JSON.parse(String(request?.body));
+      return response({
+        dataset_version_id: VERSION_ID,
+        signed_by: "reviewer:qa",
+        signed_at: "2026-09-21T08:00:00Z",
+        reviewed_annotation_count: 10,
+        risk_item_count: 1,
+        left_out_image_count: 3,
+      });
+    });
+
+    expect(body).toEqual({ left_out_image_count: 3 });
+    expect(signoff.leftOutImageCount).toBe(3);
   });
 
   it("loads a SKU lineup and builds the crop of the revision under review", async () => {
@@ -164,6 +188,9 @@ function queuePayload() {
     total_risk_items: 1,
     unresolved_count: 1,
     resolved_count: 0,
+    image_count: 5,
+    unfinished_image_count: 1,
+    unfinished_images: [{ image_id: IMAGE_ID, image_name: "unfinished.jpg" }],
     signoff: null,
     items: [
       {
