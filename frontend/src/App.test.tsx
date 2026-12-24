@@ -337,6 +337,31 @@ describe("App health", () => {
     );
   });
 
+  it("takes no edits while the photo is being marked reviewed", async () => {
+    const load = liveImageFetch(PHOTO_ID, "verified", "accepted");
+    let answerReview: () => void = () => {};
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).endsWith("/reviewed")
+        ? new Promise((resolve) => {
+            answerReview = () => resolve(load(input, init));
+          })
+        : load(input, init),
+    );
+    render(<App imageId={PHOTO_ID} />);
+    const button = await screen.findByRole("button", { name: "Mark reviewed" });
+    const canvas = screen.getByLabelText("Shelf annotation canvas");
+    expect(canvas.closest("[inert]")).toBeNull();
+
+    await act(async () => {
+      fireEvent.click(button);
+    });
+    expect(canvas.closest("[inert]")).not.toBeNull();
+
+    await act(async () => answerReview());
+    expect(await screen.findByRole("button", { name: "Image reviewed" })).toBeDisabled();
+    expect(canvas.closest("[inert]")).toBeNull();
+  });
+
   it("keeps review blocked while a routed image has undecided boxes", async () => {
     const imageId = "11111111-1111-4111-8111-111111111111";
     vi.stubGlobal("fetch", liveImageFetch(imageId, "proposed", "unreviewed"));

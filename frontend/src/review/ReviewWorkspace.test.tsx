@@ -51,10 +51,12 @@ vi.mock("../canvas/AnnotationWorkspace", () => ({
   AnnotationWorkspace: function Canvas({
     openOnAnnotationId,
     hideBoxList,
+    locked,
     onSaveStateChange,
   }: {
     openOnAnnotationId?: string;
     hideBoxList?: boolean;
+    locked?: boolean;
     onSaveStateChange?: (status: string, flush: () => Promise<boolean>) => void;
   }) {
     const [selected, setSelected] = useState(openOnAnnotationId);
@@ -64,6 +66,7 @@ vi.mock("../canvas/AnnotationWorkspace", () => ({
         data-testid="review-correction-canvas"
         data-selected={selected}
         data-box-list={hideBoxList ? "hidden" : "shown"}
+        data-locked={locked}
       >
         <button type="button" onClick={() => setSelected("another-box")}>
           Select another box
@@ -383,6 +386,10 @@ describe("ReviewWorkspace", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Approve 1 shown" }));
     expect(mocks.approveReviewItems).not.toHaveBeenCalled();
+    await press("y");
+    await press("ArrowDown");
+    expect(decisions()).toEqual([]);
+    expect(queueItem(1)).toHaveClass("is-selected");
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     fireEvent.click(screen.getByRole("button", { name: "Approve 1 shown" }));
     await act(async () => {
@@ -497,6 +504,29 @@ describe("ReviewWorkspace", () => {
     expect(mocks.submitReviewDecision).toHaveBeenCalledTimes(1);
   });
 
+  it("takes no canvas edits while a decision is on its way", async () => {
+    mocks.loadReviewQueue.mockResolvedValue(twoItemQueue());
+    let finishDecision: () => void = () => {};
+    mocks.submitReviewDecision.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finishDecision = resolve;
+      }),
+    );
+    render(<ReviewWorkspace datasetVersionId={VERSION_ID} />);
+    const canvas = await screen.findByTestId("review-correction-canvas");
+    expect(canvas).toHaveAttribute("data-locked", "false");
+
+    fireEvent.click(screen.getByRole("button", { name: "Approve revision" }));
+    await waitFor(() => expect(mocks.submitReviewDecision).toHaveBeenCalledTimes(1));
+    expect(canvas).toHaveAttribute("data-locked", "true");
+
+    await act(async () => finishDecision());
+    expect(screen.getByTestId("review-correction-canvas")).toHaveAttribute(
+      "data-locked",
+      "false",
+    );
+  });
+
   it("lets the app save canvas edits before it leaves the review", async () => {
     mocks.loadReviewQueue.mockResolvedValue(openQueue());
     mocks.flush.mockResolvedValue(false);
@@ -527,6 +557,58 @@ describe("ReviewWorkspace", () => {
       "data-selected",
       ANNOTATION_ID,
     );
+  });
+
+  it("lists the queue even when its first photo cannot load", async () => {
+    mocks.loadReviewQueue.mockResolvedValue(twoItemQueue());
+    mocks.loadLiveFixture.mockRejectedValueOnce(new Error("unavailable"));
+    render(<ReviewWorkspace datasetVersionId={VERSION_ID} />);
+
+    expect(await screen.findByText("Review image unavailable")).toBeInTheDocument();
+    expect(screen.queryByTestId("review-correction-canvas")).not.toBeInTheDocument();
+
+    fireEvent.click(queueItem(2));
+    await waitFor(() => expect(queueItem(2)).toHaveClass("is-selected"));
+    expect(screen.queryByText("Review image unavailable")).not.toBeInTheDocument();
+  });
+
+  it("keeps the filter when the first photo it shows cannot load", async () => {
+    mocks.loadReviewQueue.mockResolvedValue(threeItemQueue());
+    render(<ReviewWorkspace datasetVersionId={VERSION_ID} />);
+    await waitFor(() => expect(queueItem(1)).toHaveClass("is-selected"));
+
+    mocks.loadLiveFixture.mockRejectedValueOnce(new Error("unavailable"));
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText("SKU"), { target: { value: SKU_ID } });
+    });
+
+    expect(screen.getByText("Review image unavailable")).toBeInTheDocument();
+    expect(screen.getByLabelText("SKU")).toHaveValue("");
+    expect(queueItem(1)).toHaveClass("is-selected");
+  });
+
+  it("closes a decided item when the next photo cannot load", async () => {
+    const queue = threeItemQueue();
+    mocks.loadReviewQueue
+      .mockResolvedValueOnce(queue)
+      .mockResolvedValue({ ...queue, items: queue.items.slice(1) });
+    render(<ReviewWorkspace datasetVersionId={VERSION_ID} />);
+    await waitFor(() => expect(queueItem(1)).toHaveClass("is-selected"));
+
+    mocks.loadLiveFixture.mockRejectedValueOnce(new Error("unavailable"));
+    fireEvent.click(screen.getByRole("button", { name: "Approve revision" }));
+    expect(await screen.findByText("Review image unavailable")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /Risk score/ })).toHaveLength(2);
+    expect(screen.queryByTestId("review-correction-canvas")).not.toBeInTheDocument();
+
+    await press("x");
+    expect(decisions()).toEqual([[ANNOTATION_ID, "approve"]]);
+
+    await act(async () => {
+      fireEvent.click(queueItem(1));
+    });
+    expect(queueItem(1)).toHaveClass("is-selected");
+    expect(screen.queryByText("Review image unavailable")).not.toBeInTheDocument();
   });
 
   it("lines up every accepted box with the SKU next to its reference photo", async () => {

@@ -12,6 +12,9 @@ const KEYS: Partial<Record<string, ReviewCommand>> = {
   arrowup: "previous",
 };
 
+// While one of these is open, a key press is not meant for the open item.
+const OPEN_QUESTION = '[aria-modal="true"], [role="alertdialog"]';
+
 export function useReviewKeys(onCommand: (command: ReviewCommand) => void) {
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -30,7 +33,7 @@ function reviewCommand(event: KeyboardEvent): ReviewCommand | null {
   if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) {
     return null;
   }
-  if (isEditableTarget(event.target) || document.querySelector('[aria-modal="true"]')) {
+  if (isEditableTarget(event.target) || document.querySelector(OPEN_QUESTION)) {
     return null;
   }
   const command = KEYS[event.key.toLowerCase()] ?? null;

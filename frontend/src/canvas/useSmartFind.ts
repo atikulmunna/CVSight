@@ -12,8 +12,9 @@ type SmartFindOptions = {
   fixture: CanvasFixture;
   activeAnnotations: AnnotationBox[];
   outlinesProducts: boolean;
-  // Receives the new proposals, all at once, so they undo in one step.
-  onFound: (boxes: AnnotationBox[]) => void;
+  // Receives the new proposals, all at once, so they undo in one step. Returns false when
+  // the photo no longer takes any.
+  onFound: (boxes: AnnotationBox[]) => boolean;
 };
 
 // Asks SAM for every product on the photo that matches a phrase, example boxes, or both,
@@ -58,7 +59,9 @@ export function useSmartFind({
         newId: newBoxId,
         shelfRowAt: (y) => nearestShelfRow(activeAnnotations, y),
       });
-      onFound(proposals);
+      if (!onFound(proposals)) {
+        return;
+      }
       setMessage(
         found.length === 0
           ? "SAM found nothing. Try other words or example boxes."

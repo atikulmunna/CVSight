@@ -22,6 +22,8 @@ import { SkuLineupPanel } from "./SkuLineupPanel";
 import { UnfinishedPhotos } from "./UnfinishedPhotos";
 import { useReviewKeys, type ReviewCommand } from "./useReviewKeys";
 
+const PHOTO_UNAVAILABLE = "Review image unavailable";
+
 type ReviewWorkspaceProps = {
   datasetVersionId: string | null;
   // Links the unfinished photos to their project; a bare version URL has none.
@@ -72,7 +74,7 @@ export function ReviewWorkspace({
   useEffect(() => onSaveReady?.(saveEdits), [onSaveReady, saveEdits]);
 
   // Every action here replaces the canvas or judges what is saved, so edits go first.
-  async function afterSaving(action: () => Promise<void>) {
+  async function afterSaving(action: () => Promise<unknown>) {
     setBusy(true);
     setNotice(null);
     if (await saveEdits()) {
@@ -95,18 +97,22 @@ export function ReviewWorkspace({
     if (!datasetVersionId) {
       return;
     }
+    let loaded: ReviewQueue;
     try {
-      const loaded = await loadReviewQueue(datasetVersionId);
-      setQueue(loaded);
-      setError(null);
-      const candidates = filterQueue(loaded.items, filter).shown;
-      const next =
-        candidates.find((item) => item.annotationId === preferredAnnotationId) ??
-        candidates[0] ??
-        null;
-      await openItem(next);
+      loaded = await loadReviewQueue(datasetVersionId);
     } catch (requestError) {
       setError(reviewErrorMessage(requestError));
+      return;
+    }
+    setQueue(loaded);
+    const candidates = filterQueue(loaded.items, filter).shown;
+    const next =
+      candidates.find((item) => item.annotationId === preferredAnnotationId) ??
+      candidates[0] ??
+      null;
+    if (!(await selectItem(next))) {
+      // The item that was open may have left the queue, so no decision can land on it.
+      await openItem(null);
     }
   }
 
@@ -119,12 +125,12 @@ export function ReviewWorkspace({
       try {
         const loaded = await loadReviewQueue(datasetVersionId!);
         const first = loaded.items[0] ?? null;
-        const loadedFixture = first ? await loadLiveFixture(first.imageId) : null;
+        const photo = first && (await loadLiveFixture(first.imageId).catch(() => null));
         if (active) {
           setQueue(loaded);
-          setSelected(first);
-          setFixture(loadedFixture);
-          setError(null);
+          setSelected(photo && first);
+          setFixture(photo);
+          setError(first && !photo ? PHOTO_UNAVAILABLE : null);
         }
       } catch (requestError) {
         if (active) {
@@ -138,12 +144,15 @@ export function ReviewWorkspace({
     };
   }, [datasetVersionId]);
 
-  async function selectItem(item: ReviewItem) {
+  // Keeps the open item and says so when the photo cannot load.
+  async function selectItem(item: ReviewItem | null): Promise<boolean> {
     try {
       await openItem(item);
       setError(null);
+      return true;
     } catch {
-      setError("Review image unavailable");
+      setError(PHOTO_UNAVAILABLE);
+      return false;
     }
   }
 
@@ -169,9 +178,11 @@ export function ReviewWorkspace({
   // The open item always stays one of those shown, because decisions act on it.
   async function changeFilter(wanted: QueueFilter) {
     const matching = filterQueue(queue?.items ?? [], wanted).shown;
-    setFilter(wanted);
-    if (!matching.some((item) => item.annotationId === selected?.annotationId)) {
-      await selectItem(matching[0]!);
+    const keepsOpenItem = matching.some(
+      (item) => item.annotationId === selected?.annotationId,
+    );
+    if (keepsOpenItem || (await selectItem(matching[0]!))) {
+      setFilter(wanted);
     }
   }
 
@@ -342,6 +353,7 @@ export function ReviewWorkspace({
             mode="verify"
             openOnAnnotationId={selected?.annotationId}
             hideBoxList={!boxListShown}
+            locked={busy}
             besideReviewQueue
             onSaveStateChange={handleSaveStateChange}
             key={openCount}

@@ -28,10 +28,15 @@ export function BulkApproval({ shown, busy, onApprove }: BulkApprovalProps) {
         </button>
       )}
       {confirming && (
-        <>
+        <div role="alertdialog" aria-label={`Approve ${boxes}`}>
           <p>{`Approve ${boxes} without opening each one? Every box gets its own decision record.`}</p>
           <div className="review-bulk-actions">
-            <button type="button" onClick={() => setConfirming(false)} disabled={busy}>
+            <button
+              type="button"
+              autoFocus
+              onClick={() => setConfirming(false)}
+              disabled={busy}
+            >
               Cancel
             </button>
             <button
@@ -43,7 +48,7 @@ export function BulkApproval({ shown, busy, onApprove }: BulkApprovalProps) {
               {`Approve ${boxes}`}
             </button>
           </div>
-        </>
+        </div>
       )}
       {heldBack > 0 && (
         <p>
