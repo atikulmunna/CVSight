@@ -2,23 +2,52 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from sqlalchemy import Connection, RowMapping, func, select, update
+from sqlalchemy import (
+    ColumnElement,
+    Connection,
+    RowMapping,
+    and_,
+    case,
+    cast,
+    func,
+    or_,
+    select,
+    update,
+)
 
 from shelfsight_api.models import images, jobs
 
 ListedState = Literal["failed", "running", "queued"]
 
 MAX_LISTED_JOBS = 100
-# The newest failures first, and the other jobs in the order workers take them.
-_ORDER = {
-    "failed": jobs.c.completed_at.desc(),
-    "running": jobs.c.started_at,
-    "queued": jobs.c.created_at,
+# A payload can hold anything, so only text that looks like an ID is read as one.
+_PHOTO_ID_TEXT = jobs.c.payload[("image", "image_id")].as_string()
+_PHOTO_ID = case(
+    (
+        _PHOTO_ID_TEXT.regexp_match("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$", flags="i"),
+        cast(_PHOTO_ID_TEXT, images.c.id.type),
+    )
+)
+_JOBS_WITH_PHOTOS = jobs.outerjoin(images, images.c.id == _PHOTO_ID)
+# Detected boxes would land on top of the ones the photo got in the meantime.
+_RETRYABLE = and_(
+    jobs.c.state == "failed",
+    or_(
+        jobs.c.job_type != "detect",
+        images.c.id.is_(None),
+        images.c.status == "unlabeled",
+    ),
+)
+# Failures that can be retried come first, so the others never push them off the list.
+_ORDER: dict[ListedState, tuple[ColumnElement[Any], ...]] = {
+    "failed": (_RETRYABLE.desc(), jobs.c.completed_at.desc()),
+    "running": (jobs.c.started_at,),
+    "queued": (jobs.c.created_at,),
 }
 
 
@@ -36,18 +65,24 @@ def retry_failed_jobs(connection: Connection, job_ids: Sequence[UUID]) -> int:
     Each gets at least one more attempt. Earlier attempts stay on record, and so does the
     idempotency key, so the same work is not queued a second time.
     """
-    rows = connection.execute(
-        select(jobs)
-        .where(jobs.c.id.in_(job_ids), jobs.c.state == "failed")
+    retried_ids = connection.execute(
+        select(jobs.c.id)
+        .select_from(_JOBS_WITH_PHOTOS)
+        .where(jobs.c.id.in_(job_ids), _RETRYABLE)
         .order_by(jobs.c.id)
-        .with_for_update()
-    ).mappings().all()
-    retried_ids = [row["id"] for row in _with_photos(connection, rows) if row["retryable"]]
+        .with_for_update(of=jobs)
+    ).scalars().all()
     now = datetime.now(UTC)
     connection.execute(
         update(jobs)
         .where(jobs.c.id.in_(retried_ids))
-        .values(state="queued", available_at=now, completed_at=None, updated_at=now)
+        .values(
+            state="queued",
+            available_at=now,
+            started_at=None,
+            completed_at=None,
+            updated_at=now,
+        )
     )
     return len(retried_ids)
 
@@ -57,43 +92,26 @@ def _job_group(connection: Connection, state: ListedState) -> dict[str, Any]:
         select(func.count()).select_from(jobs).where(jobs.c.state == state)
     ).scalar_one()
     rows = connection.execute(
-        select(jobs)
+        select(
+            jobs,
+            _RETRYABLE.label("retryable"),
+            images.c.id.label("photo_id"),
+            images.c.dataset_id,
+            images.c.original_filename,
+        )
+        .select_from(_JOBS_WITH_PHOTOS)
         .where(jobs.c.state == state)
-        .order_by(_ORDER[state], jobs.c.id)
+        .order_by(*_ORDER[state], jobs.c.id)
         .limit(MAX_LISTED_JOBS)
-    ).mappings().all()
-    return {"total": total, "jobs": _with_photos(connection, rows)}
+    ).mappings()
+    return {"total": total, "jobs": [{**row, "photo": _photo(row)} for row in rows]}
 
 
-def _with_photos(connection: Connection, rows: Sequence[RowMapping]) -> list[dict[str, Any]]:
-    image_ids = {row["id"]: _payload_image_id(row["payload"]) for row in rows}
-    photos = {
-        photo["id"]: photo
-        for photo in connection.execute(
-            select(
-                images.c.id,
-                images.c.dataset_id,
-                images.c.original_filename.label("name"),
-                images.c.status,
-            ).where(images.c.id.in_({image_id for image_id in image_ids.values() if image_id}))
-        ).mappings()
-    }
-    described = []
-    for row in rows:
-        photo = photos.get(image_ids[row["id"]])
-        described.append({**row, "photo": photo, "retryable": _is_retryable(row, photo)})
-    return described
-
-
-def _is_retryable(job: RowMapping, photo: RowMapping | None) -> bool:
-    if job["state"] != "failed":
-        return False
-    # Detected boxes would land on top of the ones the photo got in the meantime.
-    return job["job_type"] != "detect" or photo is None or photo["status"] == "unlabeled"
-
-
-def _payload_image_id(payload: Mapping[str, Any]) -> UUID | None:
-    try:
-        return UUID(payload["image"]["image_id"])
-    except (AttributeError, KeyError, TypeError, ValueError):
+def _photo(row: RowMapping) -> dict[str, Any] | None:
+    if row["photo_id"] is None:
         return None
+    return {
+        "id": row["photo_id"],
+        "dataset_id": row["dataset_id"],
+        "name": row["original_filename"],
+    }

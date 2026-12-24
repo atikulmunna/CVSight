@@ -86,17 +86,16 @@ export function JobsPage({ currentUser, onLogout }: JobsPageProps) {
           </p>
         )}
         {notice && (
-          <p className="jobs-notice" role="status">
+          <p className="jobs-notice" tabIndex={-1} ref={focusWhenShown}>
             {notice}
           </p>
         )}
         {workers !== null && (
           <p className={workers === 0 ? "jobs-notice is-error" : "jobs-workers"}>
-            {workers === 0
-              ? "No worker is running, so waiting jobs do not start."
-              : `${counted(workers, "worker")} ${workers === 1 ? "is" : "are"} running.`}
+            {workerStatus(workers, overview?.queued.total ?? 0)}
           </p>
         )}
+        {!overview && !loadFailed && <p className="jobs-workers">Loading the background jobs...</p>}
         {overview && (
           <>
             <FailedJobs group={overview.failed} retrying={retrying} onRetry={(jobs) => void retry(jobs)} />
@@ -112,7 +111,7 @@ export function JobsPage({ currentUser, onLogout }: JobsPageProps) {
               empty="No job is waiting."
               group={overview.queued}
               detail={(job) => (job.errorSummary ? `Last attempt: ${job.errorSummary}.` : "")}
-              time={{ label: "Queued", of: (job) => job.createdAt }}
+              time={{ label: "Waiting since", of: (job) => job.updatedAt }}
             />
           </>
         )}
@@ -247,6 +246,21 @@ function asSentence(summary: string): string {
 
 function progressDetail(job: ListedJob): string {
   return job.progressTotal === null ? "" : `${job.progressCurrent} of ${job.progressTotal} done`;
+}
+
+function workerStatus(workers: number, waitingJobs: number): string {
+  if (workers === 0) {
+    return "No worker is running, so waiting jobs do not start.";
+  }
+  const running = `${counted(workers, "worker")} ${workers === 1 ? "is" : "are"} running.`;
+  return waitingJobs === 0
+    ? running
+    : `${running} A job waits until a worker that can do its kind of work is free.`;
+}
+
+// The pressed Retry button is gone or disabled by then, so the keyboard continues here.
+function focusWhenShown(notice: HTMLElement | null) {
+  notice?.focus();
 }
 
 function retryNotice(count: number): string {

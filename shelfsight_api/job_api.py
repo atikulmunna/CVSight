@@ -118,7 +118,8 @@ class ListedJobResponse(BaseModel):
     attempt_count: int
     error_code: str | None
     error_summary: str | None
-    created_at: datetime
+    # When a waiting job joined the queue, also after a failed attempt.
+    updated_at: datetime
     started_at: datetime | None
     completed_at: datetime | None
     # Only failed jobs, and not one that would add boxes to a photo labeled since.

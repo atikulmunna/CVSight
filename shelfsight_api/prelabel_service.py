@@ -8,7 +8,7 @@ from typing import Any, Literal
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from pydantic import ValidationError
-from sqlalchemy import Connection, insert, select, update
+from sqlalchemy import Connection, exists, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 
 from shelfsight_api.annotation_service import (
@@ -33,6 +33,7 @@ from shelfsight_api.models import (
     annotation_records,
     annotation_revisions,
     images,
+    job_attempts,
     skus,
 )
 from shelfsight_api.worker import JobExecutionError
@@ -193,6 +194,7 @@ def write_detection_proposals(
         )
 
     _validate_candidate_skus(connection, response)
+    _refuse_photo_labeled_since(connection, claim, request.image.image_id)
     created_count = 0
     for prediction in response.predictions:
         fingerprint = _proposal_fingerprint(request, response, prediction.model_dump(mode="json"))
@@ -250,6 +252,28 @@ def write_detection_proposals(
                 images.c.status != "in_progress",
             )
             .values(status="pre_labeled")
+        )
+
+
+def _refuse_photo_labeled_since(connection: Connection, claim: JobClaim, image_id: UUID) -> None:
+    """Keep a retried job from adding boxes to a photo that was labeled in the meantime.
+
+    Only a job that an owner retried has a failed attempt on record. A first run may add
+    proposals to a finished photo, which reopens it.
+    """
+    was_retried = exists().where(
+        job_attempts.c.job_id == claim.id, job_attempts.c.state == "failed"
+    )
+    status = connection.execute(
+        select(images.c.status)
+        .where(images.c.id == image_id, was_retried)
+        .with_for_update(of=images)
+    ).scalar_one_or_none()
+    if status not in (None, "unlabeled"):
+        raise JobExecutionError(
+            "photo_labeled_since",
+            "the photo was labeled while the job waited",
+            retryable=False,
         )
 
 

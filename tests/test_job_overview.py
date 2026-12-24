@@ -111,6 +111,50 @@ def test_overview_lists_the_newest_failures_up_to_a_limit(
     assert [job["id"] for job in failed["jobs"]] == [str(job_id) for job_id in job_ids[:2]]
 
 
+def test_overview_lists_a_job_whose_payload_names_no_real_photo(database_engine: Engine) -> None:
+    with database_engine.begin() as connection:
+        for image in ({"image_id": "shelf-1"}, {"image_id": str(uuid4())}, "shelf-1"):
+            enqueue_job(connection, "embed", str(uuid4()), {"image": image})
+
+    queued = client.get("/api/jobs").json()["queued"]
+
+    assert [job["photo"] for job in queued["jobs"]] == [None, None, None]
+
+
+def test_overview_lists_failures_that_can_be_retried_first(
+    database_engine: Engine, photo: tuple[UUID, UUID], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(job_overview, "MAX_LISTED_JOBS", 1)
+    retryable_id = _failed_job(database_engine, "embed")
+    _failed_job(database_engine, "detect", photo[1])
+    with database_engine.begin() as connection:
+        connection.execute(update(images).where(images.c.id == photo[1]).values(status="reviewed"))
+
+    failed = client.get("/api/jobs").json()["failed"]
+
+    assert [job["id"] for job in failed["jobs"]] == [str(retryable_id)]
+
+
+def test_a_retried_job_shows_when_it_waits_and_starts_again(database_engine: Engine) -> None:
+    job_id = _failed_job(database_engine, "embed")
+    long_ago = datetime.now(UTC) - timedelta(days=7)
+    with database_engine.begin() as connection:
+        connection.execute(
+            update(jobs)
+            .where(jobs.c.id == job_id)
+            .values(created_at=long_ago, updated_at=long_ago, started_at=long_ago)
+        )
+
+    client.post("/api/jobs/retry", json={"job_ids": [str(job_id)]})
+    [waiting] = client.get("/api/jobs").json()["queued"]["jobs"]
+    with database_engine.begin() as connection:
+        claim_next_job(connection, "worker", lease_seconds=30)
+    [running] = client.get("/api/jobs").json()["running"]["jobs"]
+
+    assert datetime.fromisoformat(waiting["updated_at"]) > long_ago + timedelta(days=6)
+    assert datetime.fromisoformat(running["started_at"]) > long_ago + timedelta(days=6)
+
+
 def test_a_retried_job_runs_again_and_keeps_its_attempts(database_engine: Engine) -> None:
     job_id = _failed_job(database_engine, "embed", max_attempts=1)
 

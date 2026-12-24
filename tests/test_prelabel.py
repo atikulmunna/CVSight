@@ -11,7 +11,8 @@ from sqlalchemy import Engine, delete, func, insert, select, update
 
 from shelfsight_api.app import app
 from shelfsight_api.data_model import create_annotation
-from shelfsight_api.job_service import enqueue_job, get_job
+from shelfsight_api.job_overview import retry_failed_jobs
+from shelfsight_api.job_service import JobClaim, enqueue_job, get_job
 from shelfsight_api.model_adapters import (
     FakeModelAdapter,
     Sam3BoxRefinerAdapter,
@@ -35,7 +36,7 @@ from shelfsight_api.models import (
     worker_heartbeats,
 )
 from shelfsight_api.prelabel_service import write_detection_proposals
-from shelfsight_api.worker import JobWorker
+from shelfsight_api.worker import JobDefinition, JobExecutionError, JobReporter, JobWorker
 
 client = TestClient(app)
 
@@ -244,6 +245,55 @@ def test_new_proposals_reopen_a_finished_photo(
         assert connection.execute(
             select(images.c.status).where(images.c.id == image_id)
         ).scalar_one() == expected
+
+
+@pytest.mark.parametrize(
+    ("status", "state", "boxes"),
+    [("unlabeled", "succeeded", 2), ("reviewed", "failed", 0), ("in_progress", "failed", 0)],
+)
+def test_a_retried_job_adds_no_boxes_to_a_photo_labeled_while_it_waited(
+    database_engine: Engine,
+    prelabel_target: tuple[UUID, UUID, UUID],
+    status: str,
+    state: str,
+    boxes: int,
+) -> None:
+    def outage(claim: JobClaim, reporter: JobReporter) -> dict[str, Any]:
+        raise JobExecutionError("model_runtime_unavailable", "unreachable", retryable=True)
+
+    _, image_id, _ = prelabel_target
+    job_id = _enqueue_detect(database_engine, image_id, f"retry-{status}", f"retry-{status}")
+    assert JobWorker(database_engine, "w", {"detect": JobDefinition(run=outage)}).run_once()
+    with database_engine.begin() as connection:
+        assert retry_failed_jobs(connection, [job_id]) == 1
+        connection.execute(update(images).where(images.c.id == image_id).values(status=status))
+    definitions = model_job_definitions(
+        ModelService({"known_sku_detector": DenseDetector()}, _resolver(image_id)),
+        {"detect": write_detection_proposals},
+    )
+
+    assert JobWorker(database_engine, "w", {"detect": definitions["detect"]}).run_once()
+
+    with database_engine.connect() as connection:
+        job = get_job(connection, job_id)
+        photo_status = connection.execute(
+            select(images.c.status).where(images.c.id == image_id)
+        ).scalar_one()
+        proposals = connection.execute(
+            select(func.count())
+            .select_from(annotation_records)
+            .join(
+                annotation_revisions,
+                annotation_revisions.c.annotation_id == annotation_records.c.id,
+            )
+            .where(
+                annotation_records.c.image_id == image_id,
+                annotation_revisions.c.source == "model",
+            )
+        ).scalar_one()
+    assert (job["state"], proposals) == (state, boxes)
+    if state == "failed":
+        assert (job["error_code"], photo_status) == ("photo_labeled_since", status)
 
 
 def test_invalid_candidate_rolls_back_one_image_without_blocking_another(

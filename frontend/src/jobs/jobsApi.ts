@@ -7,7 +7,7 @@ export type ListedJob = {
   attemptCount: number;
   errorCode: string | null;
   errorSummary: string | null;
-  createdAt: string;
+  updatedAt: string;
   startedAt: string | null;
   completedAt: string | null;
   // False for a failed job whose photo was labeled since: its boxes would land on top.
@@ -70,7 +70,7 @@ function parseJob(value: unknown): ListedJob {
     attemptCount: typed(job, "attempt_count", "number"),
     errorCode: nullable(job, "error_code", "string"),
     errorSummary: nullable(job, "error_summary", "string"),
-    createdAt: typed(job, "created_at", "string"),
+    updatedAt: typed(job, "updated_at", "string"),
     startedAt: nullable(job, "started_at", "string"),
     completedAt: nullable(job, "completed_at", "string"),
     retryable: typed(job, "retryable", "boolean"),

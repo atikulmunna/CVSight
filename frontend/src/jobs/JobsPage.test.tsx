@@ -70,7 +70,8 @@ describe("background jobs page", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Retry Pre-label photo aisle-4.jpg" }));
 
-    expect(await screen.findByText("1 job is waiting to run again.")).toBeInTheDocument();
+    // The pressed button is gone by then, so the message takes the focus.
+    expect(await screen.findByText("1 job is waiting to run again.")).toHaveFocus();
     expect(await screen.findByRole("region", { name: "Waiting (1)" })).toBeInTheDocument();
     expect(screen.getByText("No job has failed.")).toBeInTheDocument();
     expect(retriedIds(fetcher)).toEqual([jobResponse().id]);
@@ -97,6 +98,18 @@ describe("background jobs page", () => {
     fireEvent.click(await screen.findByRole("button", { name: /^Retry Pre-label/ }));
 
     expect(await screen.findByText(/Nothing was queued/)).toBeInTheDocument();
+  });
+
+  it("says why a job can wait although a worker is running", async () => {
+    show([overviewResponse({ queued: [jobResponse({ retryable: false })] })]);
+
+    expect(screen.getByText("Loading the background jobs...")).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        "1 worker is running. A job waits until a worker that can do its kind of work is free.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Loading the background jobs...")).not.toBeInTheDocument();
   });
 
   it("warns when no worker is running", async () => {

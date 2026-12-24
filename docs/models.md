@@ -63,11 +63,11 @@ completion share one database transaction, so a failed commit cannot leave dupli
 derived rows. Workers claim only job types they have registered, which lets detector
 and refiner workers share the queue without consuming each other's work.
 
-Owners see the same on the **Jobs** page at `/jobs`, linked at the top of every project
-page: why each job failed, which photo it was for, whether a worker is running, and
+Owners see the same on the **Jobs** page at `/jobs`, linked at the top of the project
+pages: why each job failed, which photo it was for, whether a worker is running, and
 buttons to retry one job or all that are listed. A retried job gets at least one more
-attempt and keeps its earlier ones on record. A failed pre-label job is not retried once
-its photo was labeled another way, because its boxes would land on top.
+attempt and keeps its earlier ones on record. A failed pre-label job adds no boxes once
+its photo was labeled another way, not even when that happens while the retry waits.
 
 A job keeps only a short, safe error summary. The worker writes the full error to its own
 log, with the job's ID:

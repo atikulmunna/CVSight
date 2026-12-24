@@ -235,14 +235,17 @@ class JobWorker:
             error.summary,
             exc_info=error.__cause__,
         )
-        with self._engine.begin() as connection:
-            fail_job(
-                connection,
-                claim,
-                error.code,
-                error.summary,
-                retryable=error.retryable,
-            )
+        try:
+            with self._engine.begin() as connection:
+                fail_job(
+                    connection,
+                    claim,
+                    error.code,
+                    error.summary,
+                    retryable=error.retryable,
+                )
+        except JobClaimLostError:
+            logger.warning("Job %s was taken over before its failure was saved", claim.id)
 
 
 def run_worker(

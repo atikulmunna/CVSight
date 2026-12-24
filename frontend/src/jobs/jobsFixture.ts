@@ -13,7 +13,7 @@ export function jobResponse(change: object = {}) {
     attempt_count: 3,
     error_code: "model_runtime_unavailable",
     error_summary: "model runtime is unavailable",
-    created_at: "2026-12-20T08:00:00Z",
+    updated_at: "2026-12-20T08:00:00Z",
     started_at: "2026-12-20T08:01:00Z",
     completed_at: "2026-12-20T08:02:00Z",
     retryable: true,
