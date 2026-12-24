@@ -88,7 +88,7 @@ describe("canvas model", () => {
     ]);
   });
 
-  it("gives a new box the nearest recorded row, or none when no row is recorded", () => {
+  it("gives a new box the nearest recorded row, or none when no shelves are told apart", () => {
     const recorded = [
       { ...box("top", 10, 10), shelfRow: 0 },
       { ...box("lower", 10, 80), shelfRow: 1 },
@@ -96,6 +96,8 @@ describe("canvas model", () => {
 
     expect(nearestShelfRow(recorded, 95)).toBe(1);
     expect(nearestShelfRow([box("a", 10, 10), box("b", 10, 80)], 95)).toBeNull();
+    // One recorded row says nothing about the other shelves on the photo.
+    expect(nearestShelfRow([recorded[0]!, box("lower", 10, 80)], 95)).toBeNull();
   });
 
   describe("box positions", () => {
