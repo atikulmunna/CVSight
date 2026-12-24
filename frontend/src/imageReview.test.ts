@@ -80,6 +80,18 @@ describe("review button state", () => {
     expect(reviewButtonState({ ...ready, saveStatus: "offline" }).label).toBe(
       "Waiting for connection",
     );
+    expect(reviewButtonState({ ...ready, saveStatus: "refused" })).toEqual({
+      enabled: false,
+      label: "Resolve refused changes",
+    });
+    expect(reviewButtonState({ ...ready, saveStatus: "signed out" })).toEqual({
+      enabled: false,
+      label: "Sign in to save changes",
+    });
+    expect(reviewButtonState({ ...ready, saveStatus: "error" })).toEqual({
+      enabled: false,
+      label: "Changes not saved",
+    });
   });
 
   it("stays disabled while busy or once reviewed", () => {

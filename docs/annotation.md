@@ -70,9 +70,24 @@ Canvas controls:
 
 Every edit is written to local draft storage before synchronization. Autosave can run
 after 300 milliseconds, after one second, or manually. Network failures retain the
-pending local draft and retry when the browser returns online. An HTTP 409 conflict
-shows both the server revision and the local intent, then requires an explicit choice
-between keeping the local edit and using the server version.
+pending local draft and retry when the browser returns online. A server error keeps the
+draft until the next edit or **Save now**, and an ended session asks for a new sign-in; the
+draft is still there afterwards. A stale-revision conflict shows both the server revision
+and the local intent, then requires an explicit choice between keeping the local edit and
+using the server version.
+
+An edit the server refuses, such as assigning a merged SKU, does not hold up the others.
+Save status lists that box with the reason, and the other boxes keep saving. Changing the
+box again saves it in its new state. **Try again** sends the same change once more, and
+**Discard my change** returns the box to its last saved state or removes it if it was never
+saved. A photo cannot be marked reviewed until its refused changes are resolved.
+
+Next, Previous, **Mark reviewed**, the workspace tabs, the project link, and signing out
+wait for the save and keep the photo open with a message when it fails. Review QA does the
+same before it opens another item, refreshes, approves, flags, or signs off. Verify and
+Assign share the open photo, so unsaved edits move between them. Closing or reloading the
+page with unsaved edits asks first. The browser's Back button does not ask, but the draft
+stays on the device and is saved when the photo is opened again.
 
 The Assign SKUs workspace shows only accepted product boxes. It combines the selected
 crop with catalog search, recent SKUs, candidate reference images, and an explicit
@@ -116,7 +131,9 @@ http://127.0.0.1:5173/projects/{project_id}/annotate/{image_id}
 The workspace loads the canonical managed image and current annotation revisions.
 Verification, geometry edits, and SKU assignment use the API autosave path. Reloading
 the same URL restores server state, with an image-specific local draft used only for
-interrupted saves.
+interrupted saves. Until the photo has loaded, the workspace shows no boxes. If it cannot
+load, the workspace says so and offers **Try again**. The built-in demo photo appears only
+for a URL that names no photo.
 
 Workspace routes are bookmarkable:
 
@@ -361,10 +378,16 @@ risk score. The current signals are propagated origin, Unknown or unassigned pro
 identity, recorded hard-pair review, low model-to-human box agreement, a propagated
 label that conflicts with its current seed, and an explicit reviewer flag.
 
-The workspace embeds the same revision-safe annotation canvas used for box correction.
+The workspace embeds the same revision-safe annotation canvas used for box correction,
+opened with the queue item's box selected.
 After saving a correction, refresh the queue before deciding. Approve and Flag append a
 new annotation revision with reviewer provenance and an immutable review-decision row.
 A stale item returns a conflict instead of overwriting the corrected revision.
+
+A reviewer's flag stays in the queue until a reviewer approves the box, even after an
+annotator corrects or accepts it. Rejecting the box removes it. An approval covers only the
+revision it was given for. A flag that an annotator set in the canvas is cleared by
+accepting the box.
 
 When the selected item is a product box with an assigned SKU, the panel below the
 queue shows a lineup for that SKU: its reference photos, the crop of the box under
@@ -386,8 +409,19 @@ Review routes:
   box; without `revision` it shows the current revision
 
 Sign-off is blocked while any current risk item lacks an approval or has an unresolved
-flag. A successful sign-off snapshots the version and records the reviewer in one
-database transaction. A version frozen through the general snapshot route before QA
+flag. It is also blocked while a photo is unfinished. A photo is finished once someone
+marked it reviewed, or once it was imported with verified labels; editing a box or
+adding model proposals reopens it. An imported photo without boxes needs marking too.
+
+Review QA lists the unfinished photos and links to them. Once the risk queue is clear,
+the reviewer can leave them out of the release instead. They stay in the project and
+carry over to the next version. The sign-off request then sends
+`{"left_out_image_count": N}` with the number of unfinished photos the reviewer saw. If
+that number has changed, nothing is signed and the route returns
+`review_signoff_unfinished`. A release needs at least one finished photo.
+
+A successful sign-off snapshots the version and records the reviewer and the number of
+photos left out in one database transaction. A version frozen through the general snapshot route before QA
 cannot later be assigned a review sign-off.
 
 ## Annotation API

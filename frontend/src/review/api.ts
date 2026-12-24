@@ -31,6 +31,12 @@ export type ReviewSignoff = {
   signedAt: string;
   reviewedAnnotationCount: number;
   riskItemCount: number;
+  leftOutImageCount: number;
+};
+
+export type UnfinishedImage = {
+  imageId: string;
+  imageName: string;
 };
 
 export type ReviewQueue = {
@@ -39,6 +45,10 @@ export type ReviewQueue = {
   totalRiskItems: number;
   unresolvedCount: number;
   resolvedCount: number;
+  imageCount: number;
+  unfinishedImageCount: number;
+  // Only the first few; the count covers all of them.
+  unfinishedImages: UnfinishedImage[];
   items: ReviewItem[];
   signoff: ReviewSignoff | null;
 };
@@ -122,8 +132,11 @@ export async function submitReviewDecision(
   }
 }
 
+// The count is the number of unfinished photos the reviewer saw and chose to leave out.
+// The server refuses it when that number has changed since.
 export async function signOffReview(
   datasetVersionId: string,
+  leftOutImageCount: number,
   fetcher: Fetcher = fetch,
 ): Promise<ReviewSignoff> {
   requireUuid(datasetVersionId);
@@ -133,7 +146,9 @@ export async function signOffReview(
       method: "POST",
       headers: {
         Accept: "application/json",
+        "Content-Type": "application/json",
       },
+      body: JSON.stringify({ left_out_image_count: leftOutImageCount }),
     },
   );
   const body = await responseBody(response);
@@ -208,7 +223,7 @@ function parseLineupItem(value: unknown): SkuLineupItem {
 function parseQueue(value: unknown): ReviewQueue {
   const data = record(value);
   const items = data.items;
-  if (!Array.isArray(items)) {
+  if (!Array.isArray(items) || !Array.isArray(data.unfinished_images)) {
     throw new ReviewApiError(502, "invalid_response");
   }
   return {
@@ -217,9 +232,17 @@ function parseQueue(value: unknown): ReviewQueue {
     totalRiskItems: nonNegativeInteger(data.total_risk_items),
     unresolvedCount: nonNegativeInteger(data.unresolved_count),
     resolvedCount: nonNegativeInteger(data.resolved_count),
+    imageCount: nonNegativeInteger(data.image_count),
+    unfinishedImageCount: nonNegativeInteger(data.unfinished_image_count),
+    unfinishedImages: data.unfinished_images.map(parseUnfinishedImage),
     items: items.map(parseItem),
     signoff: data.signoff === null ? null : parseSignoff(data.signoff),
   };
+}
+
+function parseUnfinishedImage(value: unknown): UnfinishedImage {
+  const data = record(value);
+  return { imageId: uuid(data.image_id), imageName: requiredString(data.image_name) };
 }
 
 function parseItem(value: unknown): ReviewItem {
@@ -261,6 +284,7 @@ function parseSignoff(value: unknown): ReviewSignoff {
     signedAt: requiredString(data.signed_at),
     reviewedAnnotationCount: nonNegativeInteger(data.reviewed_annotation_count),
     riskItemCount: nonNegativeInteger(data.risk_item_count),
+    leftOutImageCount: nonNegativeInteger(data.left_out_image_count),
   };
 }
 

@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from io import BytesIO
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import UUID, uuid4
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -31,6 +31,7 @@ from shelfsight_api.export_service import (
 )
 from shelfsight_api.export_split import SplitRatios
 from shelfsight_api.models import (
+    dataset_review_signoffs,
     dataset_version_images,
     dataset_versions,
     datasets,
@@ -484,6 +485,116 @@ def _dataset_export(
         connection, target.media_root, target.version_id, dataset_format, classes,
         SplitRatios(70, 20, 10),
     )
+
+
+def test_exports_skip_photos_left_out_at_signoff(
+    database_engine: Engine,
+    export_target: ExportTarget,
+) -> None:
+    version_id, unfinished_id = _version_with_unfinished_photo(database_engine, export_target)
+    target = replace(export_target, version_id=version_id)
+
+    with database_engine.connect() as connection:
+        before = build_detection_export(connection, target.media_root, version_id)
+    with database_engine.begin() as connection:
+        connection.execute(
+            insert(dataset_review_signoffs).values(
+                dataset_version_id=version_id,
+                signed_by="reviewer:test",
+                reviewed_annotation_count=7,
+                risk_item_count=0,
+                left_out_image_count=1,
+            )
+        )
+    with database_engine.connect() as connection:
+        detection = build_detection_export(connection, target.media_root, version_id)
+        recognition = build_recognition_export(connection, target.media_root, version_id)
+        yolo = _dataset_export(connection, target, "yolo", "product")
+
+    # Without a recorded choice nothing is skipped, so earlier releases stay the same.
+    assert len(read_detection_export(before)["images"]) == 2
+    assert "left_out_images" not in _manifest(before)["counts"]
+
+    exported = read_detection_export(detection)["images"]
+    assert [image["shelfsight_image_id"] for image in exported] == [str(target.image_id)]
+    for archive in (detection, recognition, yolo):
+        assert _manifest(archive)["counts"]["left_out_images"] == 1
+        with ZipFile(BytesIO(archive)) as bundle:
+            assert not any(str(unfinished_id) in name for name in bundle.namelist())
+    assert _manifest(recognition)["counts"]["samples"] == 5
+
+
+def _version_with_unfinished_photo(
+    engine: Engine, target: ExportTarget
+) -> tuple[UUID, UUID]:
+    """A frozen version of the target's photo, finished, plus one still in progress."""
+    version_id, unfinished_id = uuid4(), uuid4()
+    media_key = f"canonical/{unfinished_id}.png"
+    (target.media_root / media_key).write_bytes(_png_bytes(120, 80))
+    with engine.begin() as connection:
+        connection.execute(
+            update(images).where(images.c.id == target.image_id).values(status="reviewed")
+        )
+        connection.execute(
+            insert(images).values(
+                id=unfinished_id,
+                dataset_id=target.dataset_id,
+                original_media_key=f"original/{unfinished_id}.png",
+                canonical_media_key=media_key,
+                thumbnail_media_key=f"thumbnails/{unfinished_id}.jpg",
+                media_type="image/png",
+                original_filename="unfinished.png",
+                content_sha256="b" * 64,
+                canonical_width=120,
+                canonical_height=80,
+                status="in_progress",
+            )
+        )
+        create_annotation(
+            connection,
+            unfinished_id,
+            {
+                "x": 2.0,
+                "y": 2.0,
+                "width": 16.0,
+                "height": 24.0,
+                "class_type": "product",
+                "sku_id": target.sku_ids["active"],
+                "lifecycle_state": "verified",
+                "review_state": "accepted",
+                "source": "human",
+                "provenance": {},
+                "confidence": None,
+                "occluded": False,
+                "truncated": False,
+                "shelf_row": None,
+            },
+        )
+        connection.execute(
+            insert(dataset_versions).values(
+                id=version_id,
+                dataset_id=target.dataset_id,
+                parent_version_id=target.version_id,
+            )
+        )
+        connection.execute(
+            insert(dataset_version_images),
+            [
+                {
+                    "dataset_id": target.dataset_id,
+                    "dataset_version_id": version_id,
+                    "image_id": image_id,
+                }
+                for image_id in (target.image_id, unfinished_id)
+            ],
+        )
+        snapshot_dataset_version(connection, version_id)
+    return version_id, unfinished_id
+
+
+def _manifest(archive: bytes) -> dict[str, Any]:
+    with ZipFile(BytesIO(archive)) as bundle:
+        return cast(dict[str, Any], json.loads(bundle.read("manifest.json")))
 
 
 def test_export_api_returns_zip_and_rejects_mutable_versions(

@@ -282,6 +282,7 @@ function VersionsContent({
 
 function ReleaseCard({ version, number }: { version: ProjectVersion; number: number }) {
   const signed = version.reviewSignoff;
+  const leftOut = signed?.leftOutImageCount ?? 0;
   return (
     <article className="version-release-card">
       <div className="version-card-title">
@@ -295,7 +296,7 @@ function ReleaseCard({ version, number }: { version: ProjectVersion; number: num
       </div>
       <div className="release-version-facts">
         <VersionFact label="Captured" value={formatDate(version.snapshotAt!)} />
-        <VersionFact label="Images" value={String(version.imageCount)} />
+        <VersionFact label="Images" value={String(version.imageCount - leftOut)} />
         <VersionFact
           label="QA sign-off"
           value={signed ? `${signed.signedBy} · ${formatDate(signed.signedAt)}` : "Not recorded"}
@@ -304,6 +305,7 @@ function ReleaseCard({ version, number }: { version: ProjectVersion; number: num
       {signed ? (
         <p className="release-review-note">
           {signed.reviewedAnnotationCount} reviewed {signed.reviewedAnnotationCount === 1 ? "annotation" : "annotations"} · {signed.riskItemCount} {signed.riskItemCount === 1 ? "risk item" : "risk items"} resolved
+          {leftOut > 0 && ` · ${unfinishedPhotos(leftOut)} left out`}
         </p>
       ) : (
         <p className="release-review-warning">
@@ -341,7 +343,16 @@ function reviewStatusLabel(
   if (!available || !review) {
     return "Unavailable";
   }
-  return review.unresolvedCount === 0 ? "Ready for sign-off" : `${review.unresolvedCount} unresolved`;
+  if (review.unresolvedCount > 0) {
+    return `${review.unresolvedCount} unresolved`;
+  }
+  return review.unfinishedImageCount > 0
+    ? unfinishedPhotos(review.unfinishedImageCount)
+    : "Ready for sign-off";
+}
+
+function unfinishedPhotos(count: number): string {
+  return `${count} unfinished ${count === 1 ? "photo" : "photos"}`;
 }
 
 function reviewStatusDetail(
@@ -351,10 +362,15 @@ function reviewStatusDetail(
   if (!available || !review) {
     return "Review status could not be loaded. Open Review QA to inspect the current queue.";
   }
-  if (review.totalRiskItems === 0) {
-    return "No blocking risk items are in the current queue.";
+  const risks =
+    review.totalRiskItems === 0
+      ? "No blocking risk items are in the current queue."
+      : `${review.resolvedCount} of ${review.totalRiskItems} risk items resolved.`;
+  const count = review.unfinishedImageCount;
+  if (count === 0) {
+    return risks;
   }
-  return `${review.resolvedCount} of ${review.totalRiskItems} risk items resolved.`;
+  return `${risks} ${count} ${count === 1 ? "photo is" : "photos are"} unfinished.`;
 }
 
 function formatDate(value: string): string {

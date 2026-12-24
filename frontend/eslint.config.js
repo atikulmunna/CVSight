@@ -7,7 +7,7 @@ import tseslint from "typescript-eslint";
 // The functions that were already over the limit when it was added. Each ceiling stops
 // its file getting worse; lower it when the file is split up.
 const COMPLEXITY_CEILINGS = {
-  "src/App.tsx": 51,
+  "src/App.tsx": 50,
   "src/canvas/AnnotationWorkspace.tsx": 73,
   "src/canvas/PropagationWorkspace.tsx": 17,
   "src/canvas/useAnnotationAutosave.ts": 16,

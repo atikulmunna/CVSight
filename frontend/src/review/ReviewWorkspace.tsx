@@ -1,8 +1,10 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { AnnotationWorkspace } from "../canvas/AnnotationWorkspace";
 import { isUuid, loadLiveFixture } from "../canvas/liveFixture";
 import type { CanvasFixture } from "../canvas/model";
+import { PHOTO_STAYS_OPEN } from "../canvas/saveFailure";
+import type { SaveStatus } from "../canvas/useAnnotationAutosave";
 import {
   loadReviewQueue,
   ReviewApiError,
@@ -12,17 +14,66 @@ import {
   type ReviewQueue,
 } from "./api";
 import { SkuLineupPanel } from "./SkuLineupPanel";
+import { UnfinishedPhotos } from "./UnfinishedPhotos";
 
 type ReviewWorkspaceProps = {
   datasetVersionId: string | null;
+  // Links the unfinished photos to their project; a bare version URL has none.
+  datasetId?: string | null;
+  // Hands the app a way to save the canvas edits before it leaves the review.
+  onSaveReady?: (save: () => Promise<boolean>) => void;
 };
 
-export function ReviewWorkspace({ datasetVersionId }: ReviewWorkspaceProps) {
+export function ReviewWorkspace({
+  datasetVersionId,
+  datasetId = null,
+  onSaveReady,
+}: ReviewWorkspaceProps) {
   const [queue, setQueue] = useState<ReviewQueue | null>(null);
   const [selected, setSelected] = useState<ReviewItem | null>(null);
   const [fixture, setFixture] = useState<CanvasFixture | null>(null);
+  // Remounts the canvas each time an item opens, because it picks its box on mount.
+  const [openCount, setOpenCount] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const flushRef = useRef<(() => Promise<boolean>) | null>(null);
+
+  const handleSaveStateChange = useCallback(
+    (status: SaveStatus, flush: () => Promise<boolean>) => {
+      flushRef.current = flush;
+      if (status === "saved") {
+        setError((current) => (current === PHOTO_STAYS_OPEN ? null : current));
+      }
+    },
+    [],
+  );
+
+  const saveEdits = useCallback(async (): Promise<boolean> => {
+    const saved = (await flushRef.current?.()) ?? true;
+    if (!saved) {
+      setError(PHOTO_STAYS_OPEN);
+    }
+    return saved;
+  }, []);
+
+  useEffect(() => onSaveReady?.(saveEdits), [onSaveReady, saveEdits]);
+
+  // Every action here replaces the canvas or judges what is saved, so edits go first.
+  async function afterSaving(action: () => Promise<void>) {
+    setBusy(true);
+    if (await saveEdits()) {
+      await action();
+    }
+    setBusy(false);
+  }
+
+  // The item and its photo change together, so the canvas never shows one with the other.
+  async function openItem(item: ReviewItem | null) {
+    const loaded = item ? await loadLiveFixture(item.imageId) : null;
+    setSelected(item);
+    setFixture(loaded);
+    setOpenCount((count) => count + 1);
+  }
 
   async function refreshQueue(
     preferredAnnotationId: string | null = selected?.annotationId ?? null,
@@ -31,7 +82,6 @@ export function ReviewWorkspace({ datasetVersionId }: ReviewWorkspaceProps) {
       return;
     }
     try {
-      setBusy(true);
       const loaded = await loadReviewQueue(datasetVersionId);
       setQueue(loaded);
       setError(null);
@@ -39,12 +89,9 @@ export function ReviewWorkspace({ datasetVersionId }: ReviewWorkspaceProps) {
         loaded.items.find((item) => item.annotationId === preferredAnnotationId) ??
         loaded.items[0] ??
         null;
-      setSelected(next);
-      setFixture(next ? await loadLiveFixture(next.imageId) : null);
+      await openItem(next);
     } catch (requestError) {
       setError(reviewErrorMessage(requestError));
-    } finally {
-      setBusy(false);
     }
   }
 
@@ -78,14 +125,10 @@ export function ReviewWorkspace({ datasetVersionId }: ReviewWorkspaceProps) {
 
   async function selectItem(item: ReviewItem) {
     try {
-      setSelected(item);
-      setBusy(true);
-      setFixture(await loadLiveFixture(item.imageId));
+      await openItem(item);
       setError(null);
     } catch {
       setError("Review image unavailable");
-    } finally {
-      setBusy(false);
     }
   }
 
@@ -94,27 +137,23 @@ export function ReviewWorkspace({ datasetVersionId }: ReviewWorkspaceProps) {
       return;
     }
     try {
-      setBusy(true);
       await submitReviewDecision(datasetVersionId, selected, decision);
-      setSelected(null);
       await refreshQueue(null);
     } catch {
       setError("Review item changed. Refresh and try again.");
-      setBusy(false);
     }
   }
 
-  async function signOff() {
+  async function signOff(leftOutImageCount = 0) {
     if (!datasetVersionId || !queue || queue.unresolvedCount > 0) {
       return;
     }
     try {
-      setBusy(true);
-      await signOffReview(datasetVersionId);
+      await signOffReview(datasetVersionId, leftOutImageCount);
       await refreshQueue();
-    } catch {
-      setError("Snapshot sign-off failed");
-      setBusy(false);
+    } catch (requestError) {
+      await refreshQueue();
+      setError(signOffErrorMessage(requestError));
     }
   }
 
@@ -141,26 +180,37 @@ export function ReviewWorkspace({ datasetVersionId }: ReviewWorkspaceProps) {
           revision.
         </p>
         <div className="review-toolbar">
-          <button type="button" onClick={() => void refreshQueue()} disabled={busy}>
+          <button type="button" onClick={() => void afterSaving(refreshQueue)} disabled={busy}>
             Refresh queue
           </button>
           <button
             type="button"
             className="primary-action"
-            onClick={() => void signOff()}
-            disabled={busy || !queue || queue.unresolvedCount > 0 || queue.status === "signed"}
+            onClick={() => void afterSaving(signOff)}
+            disabled={busy || !readyForSignOff(queue)}
           >
             {queue?.status === "signed" ? "Snapshot signed" : "Sign off snapshot"}
           </button>
         </div>
         {error && <p className="review-error">{error}</p>}
+        {queue && queue.unfinishedImageCount > 0 && (
+          <UnfinishedPhotos
+            // A new count needs a new confirmation.
+            key={queue.unfinishedImageCount}
+            queue={queue}
+            datasetId={datasetId}
+            busy={busy}
+            onLeaveOut={() => void afterSaving(() => signOff(queue.unfinishedImageCount))}
+          />
+        )}
         <div className="review-list">
           {queue?.items.map((item, index) => (
             <button
               type="button"
               className={`review-item ${selected?.annotationId === item.annotationId ? "is-selected" : ""}`}
               key={item.annotationId}
-              onClick={() => void selectItem(item)}
+              onClick={() => void afterSaving(() => selectItem(item))}
+              disabled={busy}
             >
               <span className="review-rank">{index + 1}</span>
               <span className="review-item-copy">
@@ -182,13 +232,13 @@ export function ReviewWorkspace({ datasetVersionId }: ReviewWorkspaceProps) {
         </div>
         {selected && (
           <div className="review-actions">
-            <button type="button" onClick={() => void decide("flag")} disabled={busy}>
+            <button type="button" onClick={() => void afterSaving(() => decide("flag"))} disabled={busy}>
               Flag
             </button>
             <button
               type="button"
               className="primary-action"
-              onClick={() => void decide("approve")}
+              onClick={() => void afterSaving(() => decide("approve"))}
               disabled={busy}
             >
               Approve revision
@@ -209,7 +259,9 @@ export function ReviewWorkspace({ datasetVersionId }: ReviewWorkspaceProps) {
           <AnnotationWorkspace
             fixture={fixture}
             mode="verify"
-            key={`${fixture.images[0]?.id ?? "review"}:${selected?.annotationRevision ?? 0}`}
+            openOnAnnotationId={selected?.annotationId}
+            onSaveStateChange={handleSaveStateChange}
+            key={openCount}
           />
         ) : (
           <div className="review-canvas-empty">
@@ -219,6 +271,22 @@ export function ReviewWorkspace({ datasetVersionId }: ReviewWorkspaceProps) {
       </div>
     </section>
   );
+}
+
+function readyForSignOff(queue: ReviewQueue | null): boolean {
+  return (
+    queue !== null &&
+    queue.status === "open" &&
+    queue.unresolvedCount === 0 &&
+    queue.unfinishedImageCount === 0
+  );
+}
+
+function signOffErrorMessage(error: unknown): string {
+  if (error instanceof ReviewApiError && error.code === "review_signoff_unfinished") {
+    return "The unfinished photos changed, so nothing was signed. Check them and try again.";
+  }
+  return "Snapshot sign-off failed";
 }
 
 // The review item does not carry its SKU, but the photo's saved annotations do. The

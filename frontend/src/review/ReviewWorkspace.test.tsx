@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useEffect, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AnnotationBox, CanvasFixture } from "../canvas/model";
@@ -11,6 +12,7 @@ const IMAGE_ID = "33333333-3333-4333-8333-333333333333";
 const SKU_ID = "44444444-4444-4444-8444-444444444444";
 const OTHER_ANNOTATION_ID = "55555555-5555-4555-8555-555555555555";
 const OTHER_IMAGE_ID = "66666666-6666-4666-8666-666666666666";
+const DATASET_ID = "88888888-8888-4888-8888-888888888888";
 const REFERENCE_ID = "77777777-7777-4777-8777-777777777777";
 const UNKNOWN_SKU_ID = "00000000-0000-0000-0000-000000000001";
 
@@ -19,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   submitReviewDecision: vi.fn(),
   signOffReview: vi.fn(),
   loadLiveFixture: vi.fn(),
+  flush: vi.fn(),
 }));
 
 vi.mock("./api", async (importOriginal) => {
@@ -35,8 +38,28 @@ vi.mock("../canvas/liveFixture", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../canvas/liveFixture")>()),
   loadLiveFixture: mocks.loadLiveFixture,
 }));
+// Like the real canvas, this reads the box to open on only when it mounts.
 vi.mock("../canvas/AnnotationWorkspace", () => ({
-  AnnotationWorkspace: () => <div data-testid="review-correction-canvas" />,
+  AnnotationWorkspace: function Canvas({
+    openOnAnnotationId,
+    onSaveStateChange,
+  }: {
+    openOnAnnotationId?: string;
+    onSaveStateChange?: (status: string, flush: () => Promise<boolean>) => void;
+  }) {
+    const [selected, setSelected] = useState(openOnAnnotationId);
+    useEffect(() => onSaveStateChange?.("saving", mocks.flush), [onSaveStateChange]);
+    return (
+      <div data-testid="review-correction-canvas" data-selected={selected}>
+        <button type="button" onClick={() => setSelected("another-box")}>
+          Select another box
+        </button>
+        <button type="button" onClick={() => onSaveStateChange?.("saved", mocks.flush)}>
+          Finish saving
+        </button>
+      </div>
+    );
+  },
 }));
 
 describe("ReviewWorkspace", () => {
@@ -45,6 +68,7 @@ describe("ReviewWorkspace", () => {
     mocks.loadLiveFixture.mockResolvedValue(fixture());
     mocks.submitReviewDecision.mockResolvedValue(undefined);
     mocks.signOffReview.mockResolvedValue(signoff());
+    mocks.flush.mockResolvedValue(true);
   });
 
   afterEach(() => {
@@ -91,8 +115,194 @@ describe("ReviewWorkspace", () => {
     expect(await screen.findByText("No blocking review items remain.")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Sign off snapshot" }));
-    await waitFor(() => expect(mocks.signOffReview).toHaveBeenCalledWith(VERSION_ID));
+    await waitFor(() => expect(mocks.signOffReview).toHaveBeenCalledWith(VERSION_ID, 0));
     expect(await screen.findByText("Snapshot review is signed.")).toBeInTheDocument();
+  });
+
+  it("lists unfinished photos and leaves them out only after a confirmation", async () => {
+    mocks.loadReviewQueue
+      .mockResolvedValueOnce({ ...clearQueue(), ...unfinishedPhotos(3, 5) })
+      .mockResolvedValueOnce(signedQueue());
+    render(<ReviewWorkspace datasetVersionId={VERSION_ID} datasetId={DATASET_ID} />);
+
+    expect(await screen.findByText("3 unfinished photos")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "unfinished-1.jpg" })).toHaveAttribute(
+      "href",
+      `/projects/${DATASET_ID}/annotate/${OTHER_IMAGE_ID}`,
+    );
+    expect(screen.getByText("and 2 more")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sign off snapshot" })).toBeDisabled();
+
+    const leaveOut = { name: "Leave 3 photos out and sign off" };
+    fireEvent.click(screen.getByRole("button", leaveOut));
+    expect(screen.getByText(/cannot be undone/)).toBeInTheDocument();
+    expect(mocks.signOffReview).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", leaveOut));
+    fireEvent.click(screen.getByRole("button", { name: "Sign off without 3 photos" }));
+
+    await waitFor(() => expect(mocks.signOffReview).toHaveBeenCalledWith(VERSION_ID, 3));
+    expect(await screen.findByText("Snapshot review is signed.")).toBeInTheDocument();
+    expect(screen.queryByText("3 unfinished photos")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["risk items remain", { ...openQueue(), ...unfinishedPhotos(1, 5) }],
+    ["no photo is finished", { ...clearQueue(), ...unfinishedPhotos(1, 1) }],
+  ])("does not offer to leave photos out while %s", async (_label, queue) => {
+    mocks.loadReviewQueue.mockResolvedValueOnce(queue);
+    render(<ReviewWorkspace datasetVersionId={VERSION_ID} datasetId={DATASET_ID} />);
+
+    expect(await screen.findByText("1 unfinished photo")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Leave 1 photo out/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sign off snapshot" })).toBeDisabled();
+  });
+
+  it("asks again when the unfinished photos changed before sign-off", async () => {
+    mocks.loadReviewQueue
+      .mockResolvedValueOnce({ ...clearQueue(), ...unfinishedPhotos(3, 5) })
+      .mockResolvedValueOnce({ ...clearQueue(), ...unfinishedPhotos(4, 5) });
+    mocks.signOffReview.mockRejectedValueOnce(
+      new ReviewApiError(409, "review_signoff_unfinished"),
+    );
+    render(<ReviewWorkspace datasetVersionId={VERSION_ID} datasetId={DATASET_ID} />);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Leave 3 photos out and sign off" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Sign off without 3 photos" }));
+
+    expect(
+      await screen.findByText("The unfinished photos changed, so nothing was signed. Check them and try again."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Leave 4 photos out and sign off" }),
+    ).toBeInTheDocument();
+  });
+
+  it("opens the canvas on the queue item, also for two items on one photo", async () => {
+    mocks.loadReviewQueue.mockResolvedValueOnce(twoItemQueue());
+    render(<ReviewWorkspace datasetVersionId={VERSION_ID} />);
+
+    const canvas = () => screen.getByTestId("review-correction-canvas");
+    await waitFor(() => expect(canvas()).toHaveAttribute("data-selected", ANNOTATION_ID));
+
+    fireEvent.click(queueItem(2));
+    await waitFor(() =>
+      expect(canvas()).toHaveAttribute("data-selected", OTHER_ANNOTATION_ID),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Select another box" }));
+    expect(canvas()).toHaveAttribute("data-selected", "another-box");
+    fireEvent.click(queueItem(2));
+    await waitFor(() =>
+      expect(canvas()).toHaveAttribute("data-selected", OTHER_ANNOTATION_ID),
+    );
+  });
+
+  it("keeps the open item with its own photo until the next photo has loaded", async () => {
+    mocks.loadReviewQueue.mockResolvedValueOnce(twoItemQueue());
+    render(<ReviewWorkspace datasetVersionId={VERSION_ID} />);
+    const canvas = await screen.findByTestId("review-correction-canvas");
+
+    let finishLoading: (value: CanvasFixture) => void = () => {};
+    mocks.loadLiveFixture.mockReturnValueOnce(
+      new Promise<CanvasFixture>((resolve) => {
+        finishLoading = resolve;
+      }),
+    );
+    fireEvent.click(queueItem(2));
+
+    expect(canvas).toHaveAttribute("data-selected", ANNOTATION_ID);
+    expect(queueItem(1)).toHaveClass("is-selected");
+    expect(queueItem(1)).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Approve revision" })).toBeDisabled();
+
+    await act(async () => finishLoading(fixture()));
+    expect(queueItem(2)).toHaveClass("is-selected");
+    expect(queueItem(1)).toBeEnabled();
+    expect(screen.getByTestId("review-correction-canvas")).toHaveAttribute(
+      "data-selected",
+      OTHER_ANNOTATION_ID,
+    );
+  });
+
+  it("does nothing else while canvas edits cannot be saved", async () => {
+    mocks.loadReviewQueue.mockResolvedValue(twoItemQueue());
+    mocks.flush.mockResolvedValue(false);
+    render(<ReviewWorkspace datasetVersionId={VERSION_ID} />);
+    await screen.findByTestId("review-correction-canvas");
+    const message = "Changes could not be saved, so this photo stays open.";
+
+    const buttons = [
+      queueItem(2),
+      ...["Approve revision", "Flag", "Refresh queue"].map((name) =>
+        screen.getByRole("button", { name }),
+      ),
+    ];
+    for (const button of buttons) {
+      fireEvent.click(button);
+      expect(await screen.findByText(message)).toBeInTheDocument();
+      await waitFor(() => expect(button).toBeEnabled());
+    }
+    expect(mocks.submitReviewDecision).not.toHaveBeenCalled();
+    expect(mocks.loadReviewQueue).toHaveBeenCalledTimes(1);
+    expect(mocks.loadLiveFixture).toHaveBeenCalledTimes(1);
+    expect(queueItem(1)).toHaveClass("is-selected");
+
+    fireEvent.click(screen.getByRole("button", { name: "Finish saving" }));
+    expect(screen.queryByText(message)).not.toBeInTheDocument();
+  });
+
+  it("saves canvas edits before it sends a decision", async () => {
+    mocks.loadReviewQueue.mockResolvedValue(twoItemQueue());
+    let finishSaving: (saved: boolean) => void = () => {};
+    mocks.flush.mockReturnValueOnce(
+      new Promise<boolean>((resolve) => {
+        finishSaving = resolve;
+      }),
+    );
+    render(<ReviewWorkspace datasetVersionId={VERSION_ID} />);
+    await screen.findByTestId("review-correction-canvas");
+
+    fireEvent.click(screen.getByRole("button", { name: "Approve revision" }));
+    await act(async () => {});
+    expect(mocks.submitReviewDecision).not.toHaveBeenCalled();
+
+    await act(async () => finishSaving(true));
+    expect(mocks.submitReviewDecision).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets the app save canvas edits before it leaves the review", async () => {
+    mocks.loadReviewQueue.mockResolvedValue(openQueue());
+    mocks.flush.mockResolvedValue(false);
+    const onSaveReady = vi.fn();
+    render(<ReviewWorkspace datasetVersionId={VERSION_ID} onSaveReady={onSaveReady} />);
+    await screen.findByTestId("review-correction-canvas");
+
+    let saved: boolean | undefined;
+    await act(async () => {
+      saved = await onSaveReady.mock.lastCall![0]();
+    });
+
+    expect(saved).toBe(false);
+    expect(screen.getByText(/this photo stays open/)).toBeInTheDocument();
+  });
+
+  it("stays on the open item when the next photo cannot load", async () => {
+    mocks.loadReviewQueue.mockResolvedValueOnce(twoItemQueue());
+    render(<ReviewWorkspace datasetVersionId={VERSION_ID} />);
+    await screen.findByTestId("review-correction-canvas");
+
+    mocks.loadLiveFixture.mockRejectedValueOnce(new Error("unavailable"));
+    fireEvent.click(queueItem(2));
+
+    expect(await screen.findByText("Review image unavailable")).toBeInTheDocument();
+    expect(queueItem(1)).toHaveClass("is-selected");
+    expect(screen.getByTestId("review-correction-canvas")).toHaveAttribute(
+      "data-selected",
+      ANNOTATION_ID,
+    );
   });
 
   it("lines up every accepted box with the SKU next to its reference photo", async () => {
@@ -244,6 +454,9 @@ function openQueue(): ReviewQueue {
     totalRiskItems: 1,
     unresolvedCount: 1,
     resolvedCount: 0,
+    imageCount: 1,
+    unfinishedImageCount: 0,
+    unfinishedImages: [],
     signoff: null,
     items: [
       {
@@ -273,6 +486,28 @@ function openQueue(): ReviewQueue {
   };
 }
 
+function twoItemQueue(): ReviewQueue {
+  const queue = openQueue();
+  return {
+    ...queue,
+    totalRiskItems: 2,
+    unresolvedCount: 2,
+    items: [...queue.items, { ...queue.items[0]!, annotationId: OTHER_ANNOTATION_ID }],
+  };
+}
+
+function unfinishedPhotos(count: number, imageCount: number) {
+  return {
+    imageCount,
+    unfinishedImageCount: count,
+    unfinishedImages: [{ imageId: OTHER_IMAGE_ID, imageName: "unfinished-1.jpg" }],
+  };
+}
+
+function queueItem(rank: number): HTMLElement {
+  return screen.getByRole("button", { name: new RegExp(`^${rank}\\s*review-shelf`) });
+}
+
 function clearQueue(): ReviewQueue {
   return {
     ...openQueue(),
@@ -297,6 +532,7 @@ function signoff(): ReviewSignoff {
     signedAt: "2026-08-09T12:00:00Z",
     reviewedAnnotationCount: 1,
     riskItemCount: 1,
+    leftOutImageCount: 0,
   };
 }
 
