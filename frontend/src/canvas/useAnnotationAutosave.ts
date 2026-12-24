@@ -10,9 +10,11 @@ import {
   EMPTY_HISTORY,
   mergeChange,
   recordAction,
+  sameStep,
   takeRedo,
   takeUndo,
   transitionSteps,
+  unsavedSteps,
   type BoxChange,
   type EditHistory,
 } from "./history";
@@ -21,8 +23,16 @@ import {
   type AnnotationBox,
   type CanvasFixture,
 } from "./model";
+import { isRefusal, refusalReason, saveFailure } from "./saveFailure";
 
-export type SaveStatus = "saved" | "saving" | "offline" | "conflict";
+export type SaveStatus =
+  | "saved"
+  | "saving"
+  | "offline"
+  | "error"
+  | "signed out"
+  | "refused"
+  | "conflict";
 export type AutosaveMode = "quick" | "safe" | "manual";
 
 type PendingEdit = {
@@ -35,6 +45,13 @@ export type AnnotationConflict = {
   local: AnnotationBox;
   server: AnnotationBox;
   intent: EditIntent;
+};
+
+// A box whose edit the server refused. It waits outside the queue, so other boxes keep
+// saving, until the user corrects, retries or discards it.
+export type RefusedEdit = {
+  box: AnnotationBox;
+  reason: string;
 };
 
 const SAVE_DELAYS: Record<AutosaveMode, number | null> = {
@@ -54,25 +71,48 @@ export function useAnnotationAutosave(fixture: CanvasFixture) {
     restored.wasRestored ? "Recovered local work" : "All changes saved",
   );
   const [conflict, setConflict] = useState<AnnotationConflict | null>(null);
+  const [refused, setRefused] = useState<RefusedEdit[]>([]);
+  const [loadedBoxes] = useState(fixture.annotations);
   const [queueVersion, setQueueVersion] = useState(0);
   const [history, setHistory] = useState<EditHistory>(EMPTY_HISTORY);
   const annotationsRef = useRef(annotations);
   const pendingRef = useRef(restored.pending);
+  const refusedRef = useRef<RefusedEdit[]>([]);
+  // The server's copy of each box saved since the photo was loaded.
+  const savedRef = useRef(new Map<string, AnnotationBox>());
   const savingRef = useRef(false);
   const historyRef = useRef<EditHistory>(EMPTY_HISTORY);
   // Collects the changes of the user action in progress, or null outside one.
   const actionRef = useRef<BoxChange[] | null>(null);
   const storageKey = workspaceStorageKey(fixture);
 
+  const savedCopy = useCallback(
+    ({ serverId }: AnnotationBox): AnnotationBox | null =>
+      serverId === null
+        ? null
+        : (savedRef.current.get(serverId) ??
+          loadedBoxes.find((box) => box.serverId === serverId) ??
+          null),
+    [loadedBoxes],
+  );
+
+  const unsavedEdits = useCallback(
+    (box: AnnotationBox): PendingEdit[] =>
+      unsavedSteps(savedCopy(box), box).map((step) => ({ id: box.id, ...step })),
+    [savedCopy],
+  );
+
   const store = useCallback(
     (nextAnnotations: AnnotationBox[], pending: PendingEdit[]) => {
+      // Refused edits stay in the draft, so a reload tries them once more.
+      const unsent = refusedRef.current.flatMap((item) => unsavedEdits(item.box));
       try {
         localStorage.setItem(
           storageKey,
           JSON.stringify({
             version: 1,
             annotations: nextAnnotations.map(storedBox),
-            pending: pending.map(({ id, intent }) => ({ id, intent })),
+            pending: [...pending, ...unsent].map(({ id, intent }) => ({ id, intent })),
           }),
         );
         return true;
@@ -82,7 +122,62 @@ export function useAnnotationAutosave(fixture: CanvasFixture) {
         return false;
       }
     },
-    [storageKey],
+    [storageKey, unsavedEdits],
+  );
+
+  // Shows where the queue stands: still saving, stopped at refused changes, or done.
+  const settle = useCallback(
+    (savedMessage = "All changes saved") => {
+      const refusedCount = refusedRef.current.length;
+      if (pendingRef.current.length > 0) {
+        setStatus("saving");
+        setMessage(mode === "manual" ? "Unsaved changes" : "Saving changes");
+      } else if (refusedCount > 0) {
+        setStatus("refused");
+        setMessage(
+          `${refusedCount} ${refusedCount === 1 ? "change was" : "changes were"} refused. ` +
+            "Everything else is saved.",
+        );
+      } else {
+        setStatus("saved");
+        setMessage(savedMessage);
+      }
+    },
+    [mode],
+  );
+
+  const showFailure = useCallback((error: unknown) => {
+    const failure = saveFailure(error);
+    setStatus(failure.status);
+    setMessage(failure.message);
+  }, []);
+
+  const replaceRefused = useCallback((next: RefusedEdit[]) => {
+    refusedRef.current = next;
+    setRefused(next);
+  }, []);
+
+  // Replaces the waiting edits of a refused box with what it still needs, since a later
+  // edit may have corrected it, such as a second SKU pick. If the refused edit is still
+  // among them the box is set aside, so it is never sent over and over.
+  const handleRefusal = useCallback(
+    (sent: PendingEdit, reason: string) => {
+      const box = annotationsRef.current.find((item) => item.id === sent.id) ?? sent.box;
+      const others = pendingRef.current.filter((item) => item.id !== sent.id);
+      const unsaved = unsavedEdits(box);
+      if (unsaved.some((step) => sameStep(step, sent))) {
+        pendingRef.current = others;
+        replaceRefused([...refusedRef.current, { box, reason }]);
+      } else {
+        pendingRef.current = [...others, ...unsaved];
+      }
+    },
+    [replaceRefused, unsavedEdits],
+  );
+
+  const dropRefused = useCallback(
+    (id: string) => replaceRefused(refusedRef.current.filter((item) => item.box.id !== id)),
+    [replaceRefused],
   );
 
   const replaceAnnotations = useCallback(
@@ -101,7 +196,16 @@ export function useAnnotationAutosave(fixture: CanvasFixture) {
       // While saving, the first queued edit is in flight and leaves the queue when its
       // response arrives, so a newer edit folded into it would be lost.
       const lastInFlight = savingRef.current && queue.length === 1;
-      if (
+      const wasRefused = refusedRef.current.some((item) => item.box.id === box.id);
+      // Undoing the deletion of a refused new box: the server never had it.
+      const wasNeverSent =
+        intent === "restore" &&
+        box.serverId === null &&
+        !queue.some((item) => item.id === box.id);
+      if (wasRefused || wasNeverSent) {
+        dropRefused(box.id);
+        queue.push(...unsavedEdits(box));
+      } else if (
         intent === "update" &&
         last?.id === box.id &&
         last.intent === "update" &&
@@ -112,11 +216,10 @@ export function useAnnotationAutosave(fixture: CanvasFixture) {
         queue.push({ id: box.id, intent, box });
       }
       store(annotationsRef.current, queue);
-      setStatus("saving");
-      setMessage(mode === "manual" ? "Unsaved changes" : "Saving changes");
+      settle();
       setQueueVersion((value) => value + 1);
     },
-    [mode, store],
+    [dropRefused, settle, store, unsavedEdits],
   );
 
   const replaceHistory = useCallback((next: EditHistory) => {
@@ -231,6 +334,19 @@ export function useAnnotationAutosave(fixture: CanvasFixture) {
     return moveTo(taken.changes, (change) => change.after);
   }, [conflict, moveTo, replaceHistory]);
 
+  const remember = useCallback(
+    (saved: AnnotationBox, sent: AnnotationBox) => {
+      if (saved.serverId === null) {
+        return;
+      }
+      // Responses carry no SKU name. When the server kept its own SKU, so does the name.
+      const sku =
+        saved.skuId === sent.skuId ? saved.sku : (savedCopy(saved)?.sku ?? "Unknown SKU");
+      savedRef.current.set(saved.serverId, { ...saved, sku });
+    },
+    [savedCopy],
+  );
+
   const flush = useCallback(async () => {
     if (savingRef.current || conflict || pendingRef.current.length === 0) {
       return;
@@ -241,7 +357,17 @@ export function useAnnotationAutosave(fixture: CanvasFixture) {
     try {
       while (pendingRef.current.length > 0) {
         const pending = pendingRef.current[0]!;
-        const saved = await saveAnnotation(pending.box, pending.intent);
+        let saved: AnnotationBox;
+        try {
+          saved = await saveAnnotation(pending.box, pending.intent);
+        } catch (error) {
+          if (!isRefusal(error)) {
+            throw error;
+          }
+          handleRefusal(pending, refusalReason(error));
+          continue;
+        }
+        remember(saved, pending.box);
         pendingRef.current.shift();
         pendingRef.current = pendingRef.current.map((item) =>
           item.id === pending.id
@@ -276,8 +402,7 @@ export function useAnnotationAutosave(fixture: CanvasFixture) {
         setAnnotations(next);
         store(next, pendingRef.current);
       }
-      setStatus("saved");
-      setMessage("All changes saved");
+      settle();
     } catch (error) {
       const pending = pendingRef.current[0];
       if (
@@ -292,22 +417,53 @@ export function useAnnotationAutosave(fixture: CanvasFixture) {
           const local =
             annotationsRef.current.find((box) => box.id === pending.id) ??
             pending.box;
+          remember(server, pending.box);
           setConflict({ local, server, intent: pending.intent });
           setStatus("conflict");
           setMessage("Server and local changes conflict");
-          return;
-        } catch {
-          setStatus("offline");
-          setMessage("Offline. Local changes are safe");
-          return;
+        } catch (fetchError) {
+          showFailure(fetchError);
         }
+        return;
       }
-      setStatus("offline");
-      setMessage("Offline. Local changes are safe");
+      showFailure(error);
     } finally {
       savingRef.current = false;
     }
-  }, [conflict, store]);
+  }, [conflict, handleRefusal, remember, settle, showFailure, store]);
+
+  const retryRefused = useCallback(
+    (id: string) => {
+      const item = refusedRef.current.find((candidate) => candidate.box.id === id);
+      if (!item) {
+        return;
+      }
+      dropRefused(id);
+      pendingRef.current.push(...unsavedEdits(item.box));
+      settle();
+      void flush();
+    },
+    [dropRefused, flush, settle, unsavedEdits],
+  );
+
+  // Puts a refused box back to its last saved copy, or removes it if it never had one.
+  const discardRefused = useCallback(
+    (id: string) => {
+      dropRefused(id);
+      replaceAnnotations(
+        annotationsRef.current.flatMap((box) => {
+          if (box.id !== id) {
+            return [box];
+          }
+          const saved = savedCopy(box);
+          return saved ? [{ ...saved, id }] : [];
+        }),
+      );
+      settle("Change discarded");
+      setQueueVersion((value) => value + 1);
+    },
+    [dropRefused, replaceAnnotations, savedCopy, settle],
+  );
 
   const useServerVersion = useCallback(() => {
     if (!conflict) {
@@ -326,12 +482,9 @@ export function useAnnotationAutosave(fixture: CanvasFixture) {
     // could overwrite the version just chosen.
     replaceHistory(EMPTY_HISTORY);
     setConflict(null);
-    setStatus(pendingRef.current.length > 0 ? "saving" : "saved");
-    setMessage(
-      pendingRef.current.length > 0 ? "Saving changes" : "Using server version",
-    );
+    settle("Using server version");
     setQueueVersion((value) => value + 1);
-  }, [conflict, replaceHistory, store]);
+  }, [conflict, replaceHistory, settle, store]);
 
   const keepLocalVersion = useCallback(() => {
     if (!conflict) {
@@ -396,7 +549,10 @@ export function useAnnotationAutosave(fixture: CanvasFixture) {
     status,
     message,
     conflict,
+    refused,
     flush,
+    retryRefused,
+    discardRefused,
     useServerVersion,
     keepLocalVersion,
   };

@@ -1027,6 +1027,10 @@ export function AnnotationWorkspace({
           conflict={autosave.conflict}
           onUseServer={autosave.useServerVersion}
           onKeepLocal={autosave.keepLocalVersion}
+          refused={autosave.refused}
+          onShowBox={selectAnnotation}
+          onDiscard={autosave.discardRefused}
+          onRetry={autosave.retryRefused}
         />
         <DisplayPanel
           settings={display}

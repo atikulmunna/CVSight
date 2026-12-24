@@ -70,9 +70,17 @@ Canvas controls:
 
 Every edit is written to local draft storage before synchronization. Autosave can run
 after 300 milliseconds, after one second, or manually. Network failures retain the
-pending local draft and retry when the browser returns online. An HTTP 409 conflict
-shows both the server revision and the local intent, then requires an explicit choice
-between keeping the local edit and using the server version.
+pending local draft and retry when the browser returns online. A server error keeps the
+draft until the next edit or **Save now**, and an ended session asks for a new sign-in; the
+draft is still there afterwards. A stale-revision conflict shows both the server revision
+and the local intent, then requires an explicit choice between keeping the local edit and
+using the server version.
+
+An edit the server refuses, such as assigning a merged SKU, does not hold up the others.
+Save status lists that box with the reason, and the other boxes keep saving. Changing the
+box again saves it in its new state. **Try again** sends the same change once more, and
+**Discard my change** returns the box to its last saved state or removes it if it was never
+saved. A photo cannot be marked reviewed until its refused changes are resolved.
 
 The Assign SKUs workspace shows only accepted product boxes. It combines the selected
 crop with catalog search, recent SKUs, candidate reference images, and an explicit

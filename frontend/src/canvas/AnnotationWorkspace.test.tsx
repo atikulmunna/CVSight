@@ -1751,6 +1751,41 @@ describe("AnnotationWorkspace", () => {
     expect(localStorage.length).toBe(1);
   });
 
+  it("lists a refused change with its reason and discards it", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        response(422, { detail: { code: "invalid_geometry", message: "outside" } }),
+      ),
+    );
+    const { container } = render(<AnnotationWorkspace fixture={persistentFixture()} />);
+    fireEvent.change(screen.getByLabelText("Autosave"), { target: { value: "quick" } });
+    fireEvent.keyDown(screen.getByLabelText("Shelf annotation canvas"), { key: "f" });
+
+    const refusal = await screen.findByRole("alert");
+    expect(refusal).toHaveTextContent("The box does not fit inside the photo.");
+    expect(screen.getByText("refused", { selector: ".save-state" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save now" })).toBeDisabled();
+
+    fireEvent.keyDown(screen.getByLabelText("Shelf annotation canvas"), { key: "Escape" });
+    expect(container.querySelector(".annotation.is-selected")).toBeNull();
+    fireEvent.click(
+      within(refusal).getByRole("button", { name: DEMO_FIXTURE.annotations[1]!.sku }),
+    );
+    expect(container.querySelector(".annotation.is-selected")).toHaveAttribute(
+      "data-state",
+      "flagged",
+    );
+
+    fireEvent.click(within(refusal).getByRole("button", { name: "Discard my change" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(container.querySelector(".annotation.is-selected")).toHaveAttribute(
+      "data-state",
+      "unverified",
+    );
+    expect(screen.getByText("saved", { selector: ".save-state" })).toBeInTheDocument();
+  });
+
   it("supports manual save without sending edits early", async () => {
     const fetchMock = vi
       .fn()

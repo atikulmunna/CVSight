@@ -5923,6 +5923,8 @@ kbd {
 }
 
 .save-state[data-status="error"],
+.save-state[data-status="signed out"],
+.save-state[data-status="refused"],
 .save-state[data-status="conflict"] {
   color: var(--magenta-text);
   background: var(--magenta-soft);
@@ -5937,6 +5939,31 @@ kbd {
   background: var(--magenta-soft);
   border-color: var(--magenta);
   color: var(--magenta-text);
+}
+
+.refused-list {
+  max-height: 260px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.refused-list span,
+.refused-list button {
+  font-size: 11px;
+}
+
+.refused-list .refused-box {
+  min-height: 0;
+  padding: 0;
+  color: inherit;
+  background: none;
+  border: 0;
+  font-weight: 700;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .performance-panel,

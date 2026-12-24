@@ -114,6 +114,35 @@ export function transitionSteps(
   return steps;
 }
 
+// The edits that take a box from its last saved copy, or from nothing, to how it stands
+// on the canvas. Working them out again drops steps a later change made pointless.
+export function unsavedSteps(saved: AnnotationBox | null, box: AnnotationBox): EditStep[] {
+  if (!saved && box.lifecycleState === "rejected") {
+    return [];
+  }
+  // A SKU goes through assign, because propagation only trusts SKUs assigned that way.
+  const assignsSku =
+    box.skuId !== null &&
+    box.skuId !== saved?.skuId &&
+    box.lifecycleState === "verified" &&
+    box.reviewState === "accepted";
+  const target = assignsSku
+    ? { ...box, skuId: saved?.skuId ?? null, sku: saved?.sku ?? "Unknown SKU" }
+    : box;
+  const start: AnnotationBox = saved
+    ? { ...saved, id: box.id, revision: box.revision }
+    : { ...target, lifecycleState: "proposed", reviewState: "unreviewed" };
+  return [
+    ...(saved ? [] : [{ intent: "create" as const, box: start }]),
+    ...transitionSteps(start, target),
+    ...(assignsSku ? [{ intent: "assign" as const, box }] : []),
+  ];
+}
+
+export function sameStep(left: EditStep, right: EditStep): boolean {
+  return left.intent === right.intent && sameEditableFields(left.box, right.box);
+}
+
 function sameEditableFields(left: AnnotationBox, right: AnnotationBox): boolean {
   return (
     EDITABLE_FIELDS.every((field) => left[field] === right[field]) &&

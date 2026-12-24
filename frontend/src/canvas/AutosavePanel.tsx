@@ -1,6 +1,7 @@
 import type {
   AnnotationConflict,
   AutosaveMode,
+  RefusedEdit,
   SaveStatus,
 } from "./useAnnotationAutosave";
 
@@ -13,6 +14,10 @@ export function AutosavePanel({
   conflict,
   onUseServer,
   onKeepLocal,
+  refused,
+  onShowBox,
+  onDiscard,
+  onRetry,
 }: {
   mode: AutosaveMode;
   onModeChange: (mode: AutosaveMode) => void;
@@ -22,6 +27,10 @@ export function AutosavePanel({
   conflict: AnnotationConflict | null;
   onUseServer: () => void;
   onKeepLocal: () => void;
+  refused: RefusedEdit[];
+  onShowBox: (id: string) => void;
+  onDiscard: (id: string) => void;
+  onRetry: (id: string) => void;
 }) {
   return (
     <section className="autosave-panel" aria-label="Save status">
@@ -46,7 +55,11 @@ export function AutosavePanel({
             <option value="manual">Manual</option>
           </select>
         </label>
-        <button type="button" onClick={onSave} disabled={status === "saved"}>
+        <button
+          type="button"
+          onClick={onSave}
+          disabled={status === "saved" || status === "refused"}
+        >
           Save now
         </button>
       </div>
@@ -66,6 +79,26 @@ export function AutosavePanel({
             </button>
           </div>
         </div>
+      )}
+      {refused.length > 0 && (
+        <ul className="refused-list" role="alert">
+          {refused.map(({ box, reason }) => (
+            <li className="conflict-panel" key={box.id}>
+              <button type="button" className="refused-box" onClick={() => onShowBox(box.id)}>
+                {box.sku}
+              </button>
+              <span>{reason}</span>
+              <div>
+                <button type="button" onClick={() => onDiscard(box.id)}>
+                  Discard my change
+                </button>
+                <button type="button" onClick={() => onRetry(box.id)}>
+                  Try again
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
       )}
     </section>
   );
