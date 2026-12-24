@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AnnotationBox, CanvasFixture } from "../canvas/model";
@@ -48,7 +48,7 @@ vi.mock("../canvas/AnnotationWorkspace", () => ({
     onSaveStateChange?: (status: string, flush: () => Promise<boolean>) => void;
   }) {
     const [selected, setSelected] = useState(openOnAnnotationId);
-    useEffect(() => onSaveStateChange?.("saving", mocks.flush), [onSaveStateChange]);
+    useLayoutEffect(() => onSaveStateChange?.("saving", mocks.flush), [onSaveStateChange]);
     return (
       <div data-testid="review-correction-canvas" data-selected={selected}>
         <button type="button" onClick={() => setSelected("another-box")}>
@@ -64,7 +64,7 @@ vi.mock("../canvas/AnnotationWorkspace", () => ({
 
 describe("ReviewWorkspace", () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
     mocks.loadLiveFixture.mockResolvedValue(fixture());
     mocks.submitReviewDecision.mockResolvedValue(undefined);
     mocks.signOffReview.mockResolvedValue(signoff());
