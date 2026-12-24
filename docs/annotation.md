@@ -444,7 +444,8 @@ the reviewer can leave them out of the release instead. They stay in the project
 carry over to the next version. The sign-off request then sends
 `{"left_out_image_count": N}` with the number of unfinished photos the reviewer saw. If
 that number has changed, nothing is signed and the route returns
-`review_signoff_unfinished`. A release needs at least one finished photo.
+`review_signoff_unfinished`. A release needs at least one finished photo. Edits that are
+being saved when a sign-off starts are waited for and checked too.
 
 A successful sign-off snapshots the version and records the reviewer and the number of
 photos left out in one database transaction. A version frozen through the general snapshot route before QA

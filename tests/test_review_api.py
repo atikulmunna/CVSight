@@ -1,13 +1,15 @@
 from __future__ import annotations
 
+import time
 from collections.abc import Callable, Iterator, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, cast
 from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 from httpx import Response
-from sqlalchemy import Connection, Engine, delete, insert, select, update
+from sqlalchemy import Connection, Engine, delete, func, insert, select, text, update
 from sqlalchemy.exc import IntegrityError
 
 from shelfsight_api.annotation_service import (
@@ -631,6 +633,42 @@ def test_signoff_needs_no_count_once_every_photo_is_finished(
     assert outdated.json()["detail"]["code"] == "review_signoff_unfinished"
     assert signed.status_code == 200
     assert signed.json()["left_out_image_count"] == 0
+
+
+def test_signoff_checks_edits_that_were_being_saved_when_it_started(
+    database_engine: Engine,
+    photo_version: Callable[[list[str]], tuple[UUID, list[UUID]]],
+) -> None:
+    version_id, (image_id,) = photo_version(["reviewed"])
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with database_engine.begin() as connection:
+            # A box without a SKU needs a reviewer. Its photo is finished again right away.
+            create_annotation(connection, image_id, _annotation_values(x=40))
+            connection.execute(
+                update(images).where(images.c.id == image_id).values(status="reviewed")
+            )
+            signing = pool.submit(_sign_off, version_id)
+            _wait_until_blocked_by(database_engine, connection)
+        response = signing.result(timeout=10)
+
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "review_signoff_blocked"
+    assert _snapshot_at(database_engine, version_id) is None
+
+
+def _wait_until_blocked_by(engine: Engine, holder: Connection) -> None:
+    holder_pid = holder.execute(select(func.pg_backend_pid())).scalar_one()
+    waiting = text(
+        "SELECT count(*) FROM pg_stat_activity WHERE :holder = ANY(pg_blocking_pids(pid))"
+    )
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        with engine.connect() as connection:
+            if connection.execute(waiting, {"holder": holder_pid}).scalar_one():
+                return
+        time.sleep(0.01)
+    raise AssertionError("nothing waited for the open transaction")
 
 
 def test_signoff_cannot_leave_out_every_photo(
