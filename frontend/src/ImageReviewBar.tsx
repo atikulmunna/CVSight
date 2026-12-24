@@ -2,6 +2,7 @@ import type { SaveStatus } from "./canvas/useAnnotationAutosave";
 import { reviewButtonState } from "./imageReview";
 
 type ImageReviewBarProps = {
+  photoName: string;
   busy: boolean;
   reviewed: boolean;
   unresolvedCount: number;
@@ -14,6 +15,7 @@ type ImageReviewBarProps = {
 };
 
 export function ImageReviewBar({
+  photoName,
   busy,
   reviewed,
   unresolvedCount,
@@ -30,11 +32,16 @@ export function ImageReviewBar({
   );
   return (
     <section className="image-review-bar" aria-label="Image review">
-      <p>
-        {reviewed
-          ? "Reviewed. Changing a box reopens it."
-          : "Decide every box, then mark the photo reviewed."}
-      </p>
+      <strong title={photoName}>{photoName}</strong>
+      {error ? (
+        <p className="image-review-error" role="alert">{error}</p>
+      ) : (
+        <p>
+          {reviewed
+            ? "Reviewed. Changing a box reopens it."
+            : "Decide every box, then mark the photo reviewed."}
+        </p>
+      )}
       {place && (
         <div className="image-review-nav">
           <button type="button" onClick={onPrevious} disabled={busy || !onPrevious}>
@@ -56,7 +63,6 @@ export function ImageReviewBar({
       >
         {review.label}
       </button>
-      {error && <p className="image-review-error" role="alert">{error}</p>}
     </section>
   );
 }

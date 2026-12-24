@@ -2216,6 +2216,7 @@ code {
 
 .topbar {
   display: grid;
+  flex: none;
   /* The status column takes the width it needs, so its chips never slide under the
      mode tabs; the project path in the brand column truncates instead. */
   grid-template-columns: minmax(0, 1fr) auto max-content;
@@ -2297,20 +2298,25 @@ code {
   color: var(--danger);
 }
 
-/* Anchored beside the detail panel so the photo name on the left stays readable. */
+/* A strip of its own above the workspace, so it never covers the shelf. */
 .image-review-bar {
-  position: absolute;
-  z-index: 12;
-  top: 68px;
-  right: calc(320px + 14px);
   display: flex;
+  flex: none;
   flex-wrap: wrap;
-  gap: 8px 14px;
+  gap: 6px 14px;
   align-items: center;
-  max-width: 620px;
-  padding: 8px 10px 8px 14px;
-  border: 1px solid var(--ws-line);
-  border-radius: 14px;
+  padding: 5px 14px;
+  border-bottom: 1px solid var(--ws-line);
+  background: var(--surface);
+  color: var(--ws-text);
+}
+
+.image-review-bar strong {
+  overflow: hidden;
+  max-width: 30%;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .image-review-nav {
@@ -2330,6 +2336,7 @@ code {
 }
 
 .image-review-bar p {
+  flex: 1;
   margin: 0;
   font-size: 12px;
   line-height: 1.35;
@@ -2339,10 +2346,6 @@ code {
   min-height: 36px;
   padding: 0 12px;
   white-space: nowrap;
-}
-
-.image-review-error {
-  flex-basis: 100%;
 }
 
 .brand-block,
@@ -2703,10 +2706,6 @@ code {
   font-size: 8px;
   letter-spacing: 0.04em;
   pointer-events: none;
-}
-
-.canvas-context span + span {
-  color: var(--text-muted);
 }
 
 .canvas-viewport {
@@ -4392,10 +4391,6 @@ kbd {
 }
 
 @media (max-width: 1120px) {
-  .image-review-bar {
-    right: calc(280px + 14px);
-  }
-
   .annotation-workspace {
     grid-template-columns: 210px minmax(360px, 1fr) 280px;
   }
@@ -4414,10 +4409,6 @@ kbd {
 @media (max-width: 820px) {
   .topbar {
     grid-template-columns: minmax(0, 1fr) auto;
-  }
-
-  .image-review-bar {
-    right: calc(260px + 14px);
   }
 
   .mode-tabs {
@@ -5773,7 +5764,6 @@ kbd {
 .zoom-controls,
 .canvas-tools,
 .gap-review-navigator,
-.image-review-bar,
 .sku-picker-popover {
   background: var(--surface);
   border-color: var(--ws-line);
@@ -5782,21 +5772,8 @@ kbd {
 }
 
 .canvas-context {
-  font-family: var(--font-ui);
-}
-
-.canvas-context span:first-child {
-  color: var(--violet-strong);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-}
-
-.canvas-context span + span {
   color: var(--ws-text-2);
   font-family: var(--font-ui);
-  font-stretch: var(--stretch-dense);
-  font-variant-numeric: tabular-nums;
   font-size: 11px;
 }
 

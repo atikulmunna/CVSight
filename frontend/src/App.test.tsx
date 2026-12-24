@@ -236,7 +236,7 @@ describe("App health", () => {
 
     render(<App />);
 
-    expect(await screen.findByText("live-shelf.jpg")).toBeInTheDocument();
+    expect(await screen.findByText("retail-q3-audit / live-shelf.jpg")).toBeInTheDocument();
     expect(screen.getByText("0/1 verified")).toBeInTheDocument();
     expect(screen.queryByText("Image workspace unavailable")).not.toBeInTheDocument();
   });
@@ -310,6 +310,9 @@ describe("App health", () => {
     render(<App imageId={imageId} />);
 
     const button = await screen.findByRole("button", { name: "Mark reviewed" });
+    expect(screen.getByRole("region", { name: "Image review" })).toHaveTextContent(
+      "pilot-shelf.jpg",
+    );
     fireEvent.click(button);
 
     expect(
