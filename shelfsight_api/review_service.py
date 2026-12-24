@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any, Literal
 from uuid import UUID
 
-from sqlalchemy import Connection, and_, insert, select
+from sqlalchemy import ARRAY, ColumnElement, Connection, and_, any_, insert, literal, select
 
 from shelfsight_api.annotation_service import get_current_annotation
 from shelfsight_api.data_model import (
@@ -21,6 +21,7 @@ from shelfsight_api.models import (
     dataset_review_signoffs,
     dataset_version_images,
     dataset_versions,
+    identifier,
     images,
     propagation_suggestions,
     review_decisions,
@@ -457,6 +458,15 @@ def _risk_codes(
     return codes
 
 
+def _is_one_of(column: ColumnElement[UUID], ids: Iterable[UUID]) -> ColumnElement[bool]:
+    """Match a column against any number of IDs, sent to PostgreSQL as one array.
+
+    IN sends one parameter per ID, and a query accepts at most 65,535 of them, fewer
+    than the boxes a large version holds.
+    """
+    return column == any_(literal(list(ids), ARRAY(identifier)))
+
+
 def _first_model_revisions(
     connection: Connection,
     annotation_ids: list[UUID],
@@ -464,7 +474,7 @@ def _first_model_revisions(
     rows = connection.execute(
         select(annotation_revisions)
         .where(
-            annotation_revisions.c.annotation_id.in_(annotation_ids),
+            _is_one_of(annotation_revisions.c.annotation_id, annotation_ids),
             annotation_revisions.c.source == "model",
         )
         .order_by(annotation_revisions.c.annotation_id, annotation_revisions.c.revision)
@@ -489,7 +499,7 @@ def _hard_pair_suggestions(
         return set()
     hard_pair_ids = connection.execute(
         select(propagation_suggestions.c.id).where(
-            propagation_suggestions.c.id.in_(by_suggestion),
+            _is_one_of(propagation_suggestions.c.id, by_suggestion),
             propagation_suggestions.c.risk_reason == "hard_pair",
         )
     ).scalars()
@@ -517,7 +527,7 @@ def _seed_skus(
                 annotation_revisions.c.revision == annotation_records.c.current_revision,
             ),
         )
-        .where(annotation_records.c.id.in_(seed_ids))
+        .where(_is_one_of(annotation_records.c.id, seed_ids))
     )
     return {UUID(str(annotation_id)): sku_id for annotation_id, sku_id in values}
 
@@ -531,7 +541,7 @@ def _latest_decisions(
         select(review_decisions)
         .where(
             review_decisions.c.dataset_version_id == dataset_version_id,
-            review_decisions.c.annotation_id.in_(annotation_ids),
+            _is_one_of(review_decisions.c.annotation_id, annotation_ids),
         )
         .order_by(review_decisions.c.created_at.desc(), review_decisions.c.id.desc())
     ).mappings()

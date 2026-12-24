@@ -27,6 +27,7 @@ from shelfsight_api.models import (
     review_decisions,
     skus,
 )
+from shelfsight_api.review_service import _review_items
 
 client = TestClient(app)
 ACTOR_HEADERS = {"X-ShelfSight-Actor": "reviewer:test"}
@@ -463,6 +464,35 @@ def _snapshot_at(engine: Engine, version_id: UUID) -> Any:
         return connection.execute(
             select(dataset_versions.c.snapshot_at).where(dataset_versions.c.id == version_id)
         ).scalar_one()
+
+
+def test_risk_lookups_handle_more_boxes_than_postgresql_has_parameters(
+    database_engine: Engine,
+) -> None:
+    # PostgreSQL accepts 65,535 parameters per query. Each box names its own seed and
+    # suggestion, so all four risk lookups run over the full count.
+    box_count = 70_000
+    rows = [
+        {
+            **_annotation_values(
+                x=5,
+                source="propagated",
+                provenance={"seed_annotation_id": str(uuid4()), "suggestion_id": str(uuid4())},
+            ),
+            "annotation_id": uuid4(),
+            "revision": 1,
+            "image_id": uuid4(),
+            "original_filename": "shelf.png",
+            "sku_is_unknown": None,
+        }
+        for _ in range(box_count)
+    ]
+
+    with database_engine.connect() as connection:
+        items = _review_items(connection, uuid4(), rows)
+
+    assert len(items) == box_count
+    assert not any(item["resolved"] for item in items)
 
 
 def test_missing_and_pre_frozen_review_versions_are_rejected(
