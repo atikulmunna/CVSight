@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Iterator
+from io import SEEK_END
 from tempfile import TemporaryFile
 from typing import IO, Annotated, Any
 from uuid import UUID
@@ -14,20 +15,20 @@ from shelfsight_api.api_errors import api_error
 from shelfsight_api.config import ConfigurationError, get_media_root
 from shelfsight_api.data_model import register_snapshot_artifact
 from shelfsight_api.database import get_engine
+from shelfsight_api.export_archive import read_chunks
 from shelfsight_api.export_service import (
     ClassMode,
     ExportMediaError,
     ExportType,
     ExportVersionNotFoundError,
     ExportVersionNotFrozenError,
-    build_dataset_export,
-    build_detection_export,
+    write_dataset_export,
+    write_detection_export,
     write_recognition_export,
 )
 from shelfsight_api.export_split import SplitRatioError, parse_split_ratios
 
 router = APIRouter(prefix="/api")
-DOWNLOAD_CHUNK_BYTES = 1024 * 1024
 
 
 def temporary_archive() -> Iterator[IO[bytes]]:
@@ -51,8 +52,8 @@ def export_dataset_version(
         file_name = f"shelfsight-{dataset_version_id}-{export_type}.zip"
         with get_engine().begin() as connection:
             if export_type == "detection":
-                archive.write(
-                    build_detection_export(connection, get_media_root(), dataset_version_id)
+                write_detection_export(
+                    connection, get_media_root(), dataset_version_id, archive
                 )
             elif export_type == "recognition":
                 write_recognition_export(
@@ -60,25 +61,22 @@ def export_dataset_version(
                 )
             else:
                 ratios = parse_split_ratios(split)
-                archive.write(
-                    build_dataset_export(
-                        connection,
-                        get_media_root(),
-                        dataset_version_id,
-                        export_type,
-                        classes,
-                        ratios,
-                    )
+                write_dataset_export(
+                    connection,
+                    get_media_root(),
+                    dataset_version_id,
+                    export_type,
+                    classes,
+                    ratios,
+                    archive,
                 )
                 options = {"classes": classes, "split": ratios.as_dict()}
                 file_name = f"shelfsight-{dataset_version_id}-{export_type}-{classes}.zip"
-            archive.seek(0)
+            archive_size = archive.seek(0, SEEK_END)
             digest = hashlib.sha256()
-            for chunk in _read_chunks(archive):
+            for chunk in read_chunks(archive, 0, archive_size):
                 digest.update(chunk)
             archive_sha256 = digest.hexdigest()
-            archive_size = archive.tell()
-            archive.seek(0)
             register_snapshot_artifact(
                 connection,
                 dataset_version_id,
@@ -88,7 +86,7 @@ def export_dataset_version(
                 metadata={"export_type": export_type, **options},
             )
         return StreamingResponse(
-            _read_chunks(archive),
+            read_chunks(archive, 0, archive_size),
             media_type="application/zip",
             headers={
                 "Content-Disposition": f'attachment; filename="{file_name}"',
@@ -98,11 +96,6 @@ def export_dataset_version(
     except Exception as error:
         _raise_export_error(error)
         raise
-
-
-def _read_chunks(archive: IO[bytes]) -> Iterator[bytes]:
-    while chunk := archive.read(DOWNLOAD_CHUNK_BYTES):
-        yield chunk
 
 
 def _raise_export_error(error: Exception) -> None:

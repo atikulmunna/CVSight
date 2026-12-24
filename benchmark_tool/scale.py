@@ -41,8 +41,8 @@ from shelfsight_api.auth_service import hash_password
 from shelfsight_api.database import get_engine
 from shelfsight_api.export_service import (
     ExportVersionNotFrozenError,
-    build_detection_export,
     validate_export_archive,
+    write_detection_export,
     write_recognition_export,
 )
 from shelfsight_api.job_service import claim_next_job, complete_job
@@ -407,11 +407,14 @@ def _measure_exports(
 
     def detection() -> int:
         with engine.connect() as connection:
-            archive = build_detection_export(
+            output = BytesIO()
+            write_detection_export(
                 connection,
                 media_root,
                 fixture.export_dataset_version_id,
+                output,
             )
+        archive = output.getvalue()
         validate_export_archive(archive, "detection")
         return len(archive)
 
@@ -432,7 +435,9 @@ def _measure_exports(
     recognition_metric = _measure_callable(recognition, samples=3)
     try:
         with engine.connect() as connection:
-            build_detection_export(connection, media_root, fixture.dataset_version_id)
+            write_detection_export(
+                connection, media_root, fixture.dataset_version_id, BytesIO()
+            )
         errors += 1
     except ExportVersionNotFrozenError:
         pass

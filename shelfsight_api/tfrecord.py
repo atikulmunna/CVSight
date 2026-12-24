@@ -7,7 +7,7 @@ Example, Features, Feature, and the bytes, float, and int64 lists.
 from __future__ import annotations
 
 import struct
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 
 import google_crc32c
 
@@ -38,16 +38,14 @@ def example_bytes(features: Mapping[str, bytes]) -> bytes:
     return _field(1, entries)
 
 
-def tfrecord_bytes(records: Iterable[bytes]) -> bytes:
+def tfrecord_parts(records: Iterable[bytes]) -> Iterator[bytes]:
     """Frame records the way TFRecordReader expects: length, masked CRC-32C, data, CRC."""
-    framed = bytearray()
     for record in records:
         length = struct.pack("<Q", len(record))
-        framed += length
-        framed += struct.pack("<I", _masked_crc(length))
-        framed += record
-        framed += struct.pack("<I", _masked_crc(record))
-    return bytes(framed)
+        yield length
+        yield struct.pack("<I", _masked_crc(length))
+        yield record
+        yield struct.pack("<I", _masked_crc(record))
 
 
 def _masked_crc(data: bytes) -> int:

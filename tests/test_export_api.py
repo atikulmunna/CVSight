@@ -25,15 +25,15 @@ from shelfsight_api.export_service import (
     InvalidExportArchiveError,
     SnapshotData,
     _unique_sku_names,
-    build_dataset_export,
-    build_detection_export,
     read_detection_export,
     read_recognition_export,
     validate_export_archive,
+    write_dataset_export,
+    write_detection_export,
     write_recognition_export,
 )
 from shelfsight_api.export_split import SplitRatios
-from shelfsight_api.media import open_canonical_image
+from shelfsight_api.media import open_canonical_image, read_canonical_media
 from shelfsight_api.models import (
     dataset_review_signoffs,
     dataset_version_images,
@@ -197,7 +197,7 @@ def test_exports_are_deterministic_and_importable(
     export_target: ExportTarget,
 ) -> None:
     with database_engine.connect() as connection:
-        first_detection = build_detection_export(
+        first_detection = _detection_archive(
             connection,
             export_target.media_root,
             export_target.version_id,
@@ -221,7 +221,7 @@ def test_exports_are_deterministic_and_importable(
             export_target.media_root,
             export_target.version_id,
         )
-        second_detection = build_detection_export(
+        second_detection = _detection_archive(
             connection,
             export_target.media_root,
             export_target.version_id,
@@ -485,10 +485,12 @@ def test_dataset_export_api_applies_options_and_refuses_bad_splits(
 def _dataset_export(
     connection: Connection, target: ExportTarget, dataset_format: Any, classes: Any
 ) -> bytes:
-    return build_dataset_export(
+    output = BytesIO()
+    write_dataset_export(
         connection, target.media_root, target.version_id, dataset_format, classes,
-        SplitRatios(70, 20, 10),
+        SplitRatios(70, 20, 10), output,
     )
+    return output.getvalue()
 
 
 def test_exports_skip_photos_left_out_at_signoff(
@@ -499,7 +501,7 @@ def test_exports_skip_photos_left_out_at_signoff(
     target = replace(export_target, version_id=version_id)
 
     with database_engine.connect() as connection:
-        before = build_detection_export(connection, target.media_root, version_id)
+        before = _detection_archive(connection, target.media_root, version_id)
     with database_engine.begin() as connection:
         connection.execute(
             insert(dataset_review_signoffs).values(
@@ -511,7 +513,7 @@ def test_exports_skip_photos_left_out_at_signoff(
             )
         )
     with database_engine.connect() as connection:
-        detection = build_detection_export(connection, target.media_root, version_id)
+        detection = _detection_archive(connection, target.media_root, version_id)
         recognition = _recognition_archive(connection, target.media_root, version_id)
         yolo = _dataset_export(connection, target, "yolo", "product")
 
@@ -663,7 +665,7 @@ def test_export_rejects_missing_media_and_malformed_archives(
     canonical_path.unlink()
     with database_engine.connect() as connection:
         with pytest.raises(ExportMediaError, match="missing"):
-            build_detection_export(
+            _detection_archive(
                 connection,
                 export_target.media_root,
                 export_target.version_id,
@@ -700,7 +702,7 @@ def test_interrupted_export_does_not_register_an_artifact(
         lambda: export_target.media_root,
     )
     monkeypatch.setattr(
-        "shelfsight_api.export_api.build_detection_export",
+        "shelfsight_api.export_api.write_detection_export",
         lambda *_args: (_ for _ in ()).throw(OSError("interrupted export")),
     )
     with database_engine.connect() as connection:
@@ -776,6 +778,48 @@ def test_recognition_export_opens_one_photo_at_a_time(
             assert crop.getpixel((0, 0)) == color_by_photo[sample["image_id"]]
 
 
+@pytest.mark.parametrize(
+    "export_type",
+    ["detection", "coco", "yolo", "yolo-seg", "csv", "createml", "tfrecord"],
+)
+def test_image_exports_read_one_photo_at_a_time(
+    export_type: Any,
+    database_connection: Connection,
+    export_target: ExportTarget,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    snapshot = _interleaved_snapshot(tmp_path, [(200, 0, 0), (0, 200, 0), (0, 0, 200)])
+    monkeypatch.setattr(
+        "shelfsight_api.export_service.load_snapshot", lambda *_args: snapshot
+    )
+    in_memory = 0
+    most_in_memory = 0
+
+    class TrackedPhoto(bytes):
+        def __del__(self) -> None:
+            nonlocal in_memory
+            in_memory -= 1
+
+    def tracked_read(media_root: Path, media_key: str) -> bytes:
+        nonlocal in_memory, most_in_memory
+        in_memory += 1
+        most_in_memory = max(most_in_memory, in_memory)
+        return TrackedPhoto(read_canonical_media(media_root, media_key))
+
+    monkeypatch.setattr("shelfsight_api.export_service.read_canonical_media", tracked_read)
+
+    if export_type == "detection":
+        archive = _detection_archive(database_connection, tmp_path, snapshot.version_id)
+    else:
+        target = replace(export_target, media_root=tmp_path)
+        archive = _dataset_export(database_connection, target, export_type, "product")
+
+    assert most_in_memory == 1
+    assert in_memory == 0
+    assert _manifest(archive)["counts"]["images"] == 3
+
+
 def test_recognition_download_matches_its_registered_artifact(
     database_engine: Engine,
     export_target: ExportTarget,
@@ -821,7 +865,15 @@ def test_export_service_rejects_an_open_snapshot(
     )
 
     with pytest.raises(ExportVersionNotFrozenError, match="snapshotted"):
-        build_detection_export(database_connection, Path("unused"), version_id)
+        _detection_archive(database_connection, Path("unused"), version_id)
+
+
+def _detection_archive(
+    connection: Connection, media_root: Path, version_id: UUID
+) -> bytes:
+    output = BytesIO()
+    write_detection_export(connection, media_root, version_id, output)
+    return output.getvalue()
 
 
 def _recognition_archive(
@@ -843,7 +895,9 @@ def _interleaved_snapshot(
             {
                 "id": UUID(int=100 + number),
                 "canonical_media_key": f"{number}.png",
-                "content_sha256": "a" * 64,
+                "media_type": "image/png",
+                "capture_metadata": {},
+                "content_sha256": f"{number:064d}",
                 "canonical_width": 40,
                 "canonical_height": 30,
             }
@@ -861,6 +915,7 @@ def _interleaved_snapshot(
             "y": 5.0,
             "width": 10.0,
             "height": 10.0,
+            "polygon": None,
             "source": "human",
             "provenance": {},
             "confidence": None,

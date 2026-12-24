@@ -18,13 +18,14 @@ from typing import Any
 
 import yaml
 
+from shelfsight_api.export_archive import StoredEntries
 from shelfsight_api.export_split import SPLITS
 from shelfsight_api.tfrecord import (
     bytes_feature,
     example_bytes,
     float_feature,
     int64_feature,
-    tfrecord_bytes,
+    tfrecord_parts,
 )
 
 DATASET_FORMATS = ("coco", "yolo", "yolo-seg", "csv", "createml", "tfrecord")
@@ -51,18 +52,20 @@ class ExportImage:
     width: int
     height: int
     image_format: str
-    data: bytes
+    # Called when the photo is written, so photos are not all in memory at once.
+    read_data: Callable[[], bytes]
     boxes: tuple[ExportBox, ...]
 
 
-Writer = Callable[[Sequence[str], Sequence[ExportImage]], dict[str, bytes]]
+Writer = Callable[[StoredEntries, Sequence[str], Sequence[ExportImage]], None]
 
 
 def write_dataset(
+    entries: StoredEntries,
     dataset_format: str,
     classes: Sequence[str],
     images: Sequence[ExportImage],
-) -> dict[str, bytes]:
+) -> None:
     writers: dict[str, Writer] = {
         "coco": _coco,
         "yolo": _yolo,
@@ -71,11 +74,13 @@ def write_dataset(
         "createml": _createml,
         "tfrecord": _tfrecord,
     }
-    return writers[dataset_format](classes, images)
+    writers[dataset_format](entries, classes, images)
 
 
-def _coco(classes: Sequence[str], images: Sequence[ExportImage]) -> dict[str, bytes]:
-    entries = _split_images(images)
+def _coco(
+    entries: StoredEntries, classes: Sequence[str], images: Sequence[ExportImage]
+) -> None:
+    _add_split_images(entries, images)
     for split, split_images in _by_split(images):
         coco_images: list[dict[str, Any]] = []
         annotations: list[dict[str, Any]] = []
@@ -105,7 +110,7 @@ def _coco(classes: Sequence[str], images: Sequence[ExportImage]) -> dict[str, by
                         "iscrowd": 0,
                     }
                 )
-        entries[f"{split}/_annotations.coco.json"] = _json(
+        document = _json(
             {
                 "categories": [
                     {"id": index + 1, "name": name, "supercategory": "shelf"}
@@ -115,15 +120,19 @@ def _coco(classes: Sequence[str], images: Sequence[ExportImage]) -> dict[str, by
                 "annotations": annotations,
             }
         )
-    return entries
+        entries.add(f"{split}/_annotations.coco.json", [document])
 
 
-def _yolo(classes: Sequence[str], images: Sequence[ExportImage]) -> dict[str, bytes]:
-    return _ultralytics(classes, images, _yolo_box_line)
+def _yolo(
+    entries: StoredEntries, classes: Sequence[str], images: Sequence[ExportImage]
+) -> None:
+    _ultralytics(entries, classes, images, _yolo_box_line)
 
 
-def _yolo_seg(classes: Sequence[str], images: Sequence[ExportImage]) -> dict[str, bytes]:
-    return _ultralytics(classes, images, _yolo_polygon_line)
+def _yolo_seg(
+    entries: StoredEntries, classes: Sequence[str], images: Sequence[ExportImage]
+) -> None:
+    _ultralytics(entries, classes, images, _yolo_polygon_line)
 
 
 def _yolo_box_line(box: ExportBox, image: ExportImage) -> str:
@@ -144,31 +153,35 @@ def _yolo_polygon_line(box: ExportBox, image: ExportImage) -> str:
 
 
 def _ultralytics(
+    entries: StoredEntries,
     classes: Sequence[str],
     images: Sequence[ExportImage],
     label_line: Callable[[ExportBox, ExportImage], str],
-) -> dict[str, bytes]:
-    entries: dict[str, bytes] = {}
+) -> None:
     present: set[str] = set()
     for image in images:
         folder = YOLO_FOLDERS[image.split]
         present.add(folder)
-        entries[f"images/{folder}/{image.file_name}"] = image.data
-        entries[f"labels/{folder}/{PurePosixPath(image.file_name).stem}.txt"] = "".join(
-            label_line(box, image) for box in image.boxes
-        ).encode("utf-8")
+        entries.add(f"images/{folder}/{image.file_name}", [image.read_data()])
+        entries.add(
+            f"labels/{folder}/{PurePosixPath(image.file_name).stem}.txt",
+            (label_line(box, image).encode("utf-8") for box in image.boxes),
+        )
     data: dict[str, object] = {
         "path": ".",
         **{folder: f"images/{folder}" for folder in ("train", "val", "test") if folder in present},
         "nc": len(classes),
         "names": list(classes),
     }
-    entries["data.yaml"] = yaml.safe_dump(data, sort_keys=False, allow_unicode=True).encode()
-    return entries
+    entries.add(
+        "data.yaml", [yaml.safe_dump(data, sort_keys=False, allow_unicode=True).encode()]
+    )
 
 
-def _csv(classes: Sequence[str], images: Sequence[ExportImage]) -> dict[str, bytes]:
-    entries = _split_images(images)
+def _csv(
+    entries: StoredEntries, classes: Sequence[str], images: Sequence[ExportImage]
+) -> None:
+    _add_split_images(entries, images)
     for split, split_images in _by_split(images):
         output = io.StringIO()
         writer = csv.writer(output, lineterminator="\n")
@@ -180,14 +193,15 @@ def _csv(classes: Sequence[str], images: Sequence[ExportImage]) -> dict[str, byt
                      round(box.x), round(box.y),
                      round(box.x + box.width), round(box.y + box.height)]
                 )
-        entries[f"{split}/_annotations.csv"] = output.getvalue().encode("utf-8")
-    return entries
+        entries.add(f"{split}/_annotations.csv", [output.getvalue().encode("utf-8")])
 
 
-def _createml(classes: Sequence[str], images: Sequence[ExportImage]) -> dict[str, bytes]:
-    entries = _split_images(images)
+def _createml(
+    entries: StoredEntries, classes: Sequence[str], images: Sequence[ExportImage]
+) -> None:
+    _add_split_images(entries, images)
     for split, split_images in _by_split(images):
-        entries[f"{split}/_annotations.createml.json"] = _json(
+        document = _json(
             [
                 {
                     "image": image.file_name,
@@ -208,16 +222,18 @@ def _createml(classes: Sequence[str], images: Sequence[ExportImage]) -> dict[str
                 for image in split_images
             ]
         )
-    return entries
+        entries.add(f"{split}/_annotations.createml.json", [document])
 
 
-def _tfrecord(classes: Sequence[str], images: Sequence[ExportImage]) -> dict[str, bytes]:
-    entries = {"label_map.pbtxt": _label_map(classes)}
+def _tfrecord(
+    entries: StoredEntries, classes: Sequence[str], images: Sequence[ExportImage]
+) -> None:
+    entries.add("label_map.pbtxt", [_label_map(classes)])
     for split, split_images in _by_split(images):
-        entries[f"{split}/{split}.tfrecord"] = tfrecord_bytes(
-            _tf_example(image, classes) for image in split_images
+        entries.add(
+            f"{split}/{split}.tfrecord",
+            tfrecord_parts(_tf_example(image, classes) for image in split_images),
         )
-    return entries
 
 
 def _tf_example(image: ExportImage, classes: Sequence[str]) -> bytes:
@@ -229,7 +245,7 @@ def _tf_example(image: ExportImage, classes: Sequence[str]) -> bytes:
             "image/width": int64_feature([image.width]),
             "image/filename": bytes_feature([image.file_name.encode("utf-8")]),
             "image/source_id": bytes_feature([image.file_name.encode("utf-8")]),
-            "image/encoded": bytes_feature([image.data]),
+            "image/encoded": bytes_feature([image.read_data()]),
             "image/format": bytes_feature([image.image_format.encode("utf-8")]),
             "image/object/bbox/xmin": float_feature([b.x / image.width for b in boxes]),
             "image/object/bbox/xmax": float_feature([(b.x + b.width) / image.width for b in boxes]),
@@ -253,8 +269,9 @@ def _label_map(classes: Sequence[str]) -> bytes:
     return "".join(items).encode("utf-8")
 
 
-def _split_images(images: Sequence[ExportImage]) -> dict[str, bytes]:
-    return {f"{image.split}/{image.file_name}": image.data for image in images}
+def _add_split_images(entries: StoredEntries, images: Sequence[ExportImage]) -> None:
+    for image in images:
+        entries.add(f"{image.split}/{image.file_name}", [image.read_data()])
 
 
 def _by_split(images: Sequence[ExportImage]) -> list[tuple[str, list[ExportImage]]]:

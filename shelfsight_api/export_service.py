@@ -4,22 +4,24 @@ import hashlib
 import json
 import math
 from collections import Counter, defaultdict
-from collections.abc import Iterator, Mapping
+from collections.abc import Mapping
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime
-from io import SEEK_END, BytesIO
+from functools import partial
+from io import BytesIO
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryFile
 from typing import IO, Any, Literal
 from uuid import UUID
-from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile, ZipInfo
+from zipfile import BadZipFile, ZipFile
 
 from PIL import Image
 from sqlalchemy import Connection, select
 
 from shelfsight_api.data_model import FINISHED_IMAGE_STATUSES
 from shelfsight_api.dataset_formats import ExportBox, ExportImage, write_dataset
+from shelfsight_api.export_archive import StoredEntries
 from shelfsight_api.export_split import (
     SPLIT_BOUNDARY_KEYS,
     SplitCandidate,
@@ -57,7 +59,6 @@ ExportType = Literal[
 ]
 DatasetFormat = Literal["coco", "yolo", "yolo-seg", "csv", "createml", "tfrecord"]
 ClassMode = Literal["product", "sku"]
-ZIP_TIMESTAMP = (1980, 1, 1, 0, 0, 0)
 
 
 class ExportVersionNotFoundError(ValueError):
@@ -89,76 +90,80 @@ class SnapshotData:
     left_out_image_count: int = 0
 
 
-def build_detection_export(
+def write_detection_export(
     connection: Connection,
     media_root: Path,
     dataset_version_id: UUID,
-) -> bytes:
+    output: IO[bytes],
+) -> None:
     snapshot = load_snapshot(connection, dataset_version_id)
-    entries: dict[str, bytes] = {}
-    coco_images: list[dict[str, Any]] = []
-    image_numbers: dict[UUID, int] = {}
+    with TemporaryFile() as storage:
+        entries = StoredEntries(storage)
+        coco_images: list[dict[str, Any]] = []
+        image_numbers: dict[UUID, int] = {}
 
-    for image_number, image in enumerate(snapshot.images, start=1):
-        image_id = UUID(str(image["id"]))
-        image_numbers[image_id] = image_number
-        file_name = f"images/{image_id}.{_image_extension(image)}"
-        entries[file_name] = _read_canonical_media(media_root, image)
-        coco_images.append(
+        for image_number, image in enumerate(snapshot.images, start=1):
+            image_id = UUID(str(image["id"]))
+            image_numbers[image_id] = image_number
+            file_name = f"images/{image_id}.{_image_extension(image)}"
+            entries.add(file_name, [_read_canonical_media(media_root, image)])
+            coco_images.append(
+                {
+                    "id": image_number,
+                    "file_name": file_name,
+                    "width": image["canonical_width"],
+                    "height": image["canonical_height"],
+                    "shelfsight_image_id": str(image_id),
+                    "content_sha256": image["content_sha256"],
+                    "evaluation": _evaluation_metadata(image),
+                }
+            )
+
+        accepted = [row for row in snapshot.annotations if is_training_annotation(row)]
+        coco_annotations = [
+            _coco_annotation(index, row, image_numbers)
+            for index, row in enumerate(accepted, start=1)
+        ]
+        coco = {
+            "info": {
+                "description": "ShelfSight class-agnostic detection export",
+                "schema_version": DETECTION_SCHEMA,
+                "dataset_version_id": str(snapshot.version_id),
+            },
+            "images": coco_images,
+            "annotations": coco_annotations,
+            "categories": list(COCO_CATEGORIES),
+        }
+        entries.add("annotations.coco.json", [_json_bytes(coco)])
+        manifest = _manifest_bytes(
+            snapshot,
+            "detection",
+            DETECTION_SCHEMA,
+            entries,
             {
-                "id": image_number,
-                "file_name": file_name,
-                "width": image["canonical_width"],
-                "height": image["canonical_height"],
-                "shelfsight_image_id": str(image_id),
-                "content_sha256": image["content_sha256"],
-                "evaluation": _evaluation_metadata(image),
-            }
+                "images": len(coco_images),
+                "annotations": len(coco_annotations),
+                "excluded_annotations": len(snapshot.annotations) - len(accepted),
+            },
+            {
+                "annotation_filter": "lifecycle_state=verified and review_state=accepted",
+                "category_ids": CATEGORY_IDS,
+                "product_category_is_sku_agnostic": True,
+            },
         )
-
-    accepted = [row for row in snapshot.annotations if is_training_annotation(row)]
-    coco_annotations = [
-        _coco_annotation(index, row, image_numbers)
-        for index, row in enumerate(accepted, start=1)
-    ]
-    coco = {
-        "info": {
-            "description": "ShelfSight class-agnostic detection export",
-            "schema_version": DETECTION_SCHEMA,
-            "dataset_version_id": str(snapshot.version_id),
-        },
-        "images": coco_images,
-        "annotations": coco_annotations,
-        "categories": list(COCO_CATEGORIES),
-    }
-    entries["annotations.coco.json"] = _json_bytes(coco)
-    entries["manifest.json"] = _manifest_bytes(
-        snapshot,
-        "detection",
-        DETECTION_SCHEMA,
-        entries,
-        {
-            "images": len(coco_images),
-            "annotations": len(coco_annotations),
-            "excluded_annotations": len(snapshot.annotations) - len(accepted),
-        },
-        {
-            "annotation_filter": "lifecycle_state=verified and review_state=accepted",
-            "category_ids": CATEGORY_IDS,
-            "product_category_is_sku_agnostic": True,
-        },
-    )
-    return _zip_bytes(entries)
+        entries.add("manifest.json", [manifest])
+        entries.write_zip(output)
 
 
-def build_dataset_export(
+def write_dataset_export(
     connection: Connection,
     media_root: Path,
     dataset_version_id: UUID,
     dataset_format: DatasetFormat,
     class_mode: ClassMode,
     ratios: SplitRatios,
-) -> bytes:
+    output: IO[bytes],
+) -> None:
     """Verified boxes in a common training format, split without leaking related photos.
 
     Boxes are named by their class type, or in SKU mode by the SKU they show. A split
@@ -192,36 +197,39 @@ def build_dataset_export(
             width=int(image["canonical_width"]),
             height=int(image["canonical_height"]),
             image_format="jpeg" if _image_extension(image) == "jpg" else "png",
-            data=_read_canonical_media(media_root, image),
+            read_data=partial(_read_canonical_media, media_root, image),
             boxes=tuple(boxes[str(image["id"])]),
         )
         for image in snapshot.images
     ]
-    entries = write_dataset(dataset_format, classes, images)
-    entries["manifest.json"] = _manifest_bytes(
-        snapshot,
-        dataset_format,
-        DATASET_SCHEMA,
-        entries,
-        {
-            "images": len(images),
-            "annotations": len(accepted),
-            "outlined_annotations": sum(row["polygon"] is not None for row in accepted),
-            "excluded_annotations": len(snapshot.annotations) - len(accepted),
-            "images_by_split": dict(sorted(Counter(image.split for image in images).items())),
-        },
-        {
-            "annotation_filter": "lifecycle_state=verified and review_state=accepted",
-            "classes": class_mode,
-            "class_names": classes,
-            "split_ratios": ratios.as_dict(),
-            "split_policy": (
-                "recorded splits are kept; photos sharing content, a near-duplicate group, "
-                "capture session, store, or fixture share a split"
-            ),
-        },
-    )
-    return _zip_bytes(entries)
+    with TemporaryFile() as storage:
+        entries = StoredEntries(storage)
+        write_dataset(entries, dataset_format, classes, images)
+        manifest = _manifest_bytes(
+            snapshot,
+            dataset_format,
+            DATASET_SCHEMA,
+            entries,
+            {
+                "images": len(images),
+                "annotations": len(accepted),
+                "outlined_annotations": sum(row["polygon"] is not None for row in accepted),
+                "excluded_annotations": len(snapshot.annotations) - len(accepted),
+                "images_by_split": dict(sorted(Counter(image.split for image in images).items())),
+            },
+            {
+                "annotation_filter": "lifecycle_state=verified and review_state=accepted",
+                "classes": class_mode,
+                "class_names": classes,
+                "split_ratios": ratios.as_dict(),
+                "split_policy": (
+                    "recorded splits are kept; photos sharing content, a near-duplicate group, "
+                    "capture session, store, or fixture share a split"
+                ),
+            },
+        )
+        entries.add("manifest.json", [manifest])
+        entries.write_zip(output)
 
 
 def _box_class_names(
@@ -288,7 +296,6 @@ def write_recognition_export(
     dataset_version_id: UUID,
     output: IO[bytes],
 ) -> None:
-    """Write the archive to an open file, because a release's crops can outgrow memory."""
     snapshot = load_snapshot(connection, dataset_version_id)
     product_rows = [
         row
@@ -296,14 +303,14 @@ def write_recognition_export(
         if is_training_annotation(row) and row["class_type"] == "product"
     ]
     with TemporaryFile() as storage:
-        entries = _StoredEntries(storage)
+        entries = StoredEntries(storage)
         samples = _add_crops(entries, media_root, snapshot, product_rows)
-        entries["samples.jsonl"] = b"".join(_json_bytes(sample) for sample in samples)
+        entries.add("samples.jsonl", map(_json_bytes, samples))
         status_counts: dict[str, int] = {}
         for sample in samples:
             label_status = str(sample["label"]["status"])
             status_counts[label_status] = status_counts.get(label_status, 0) + 1
-        entries["manifest.json"] = _manifest_bytes(
+        manifest = _manifest_bytes(
             snapshot,
             "recognition",
             RECOGNITION_SCHEMA,
@@ -328,11 +335,12 @@ def write_recognition_export(
                 "unassigned": "included with trainable=false",
             },
         )
-        _write_zip(entries, output)
+        entries.add("manifest.json", [manifest])
+        entries.write_zip(output)
 
 
 def _add_crops(
-    entries: _StoredEntries,
+    entries: StoredEntries,
     media_root: Path,
     snapshot: SnapshotData,
     product_rows: list[dict[str, Any]],
@@ -350,7 +358,7 @@ def _add_crops(
             for row in rows:
                 crop_bytes, pixel_box = _crop_png(source_image, row)
                 crop_path = f"crops/{row['annotation_id']}-r{row['annotation_revision']}.png"
-                entries[crop_path] = crop_bytes
+                entries.add(crop_path, [crop_bytes])
                 samples.append(
                     _recognition_sample(
                         row, image, snapshot.skus, crop_path, crop_bytes, pixel_box
@@ -693,18 +701,10 @@ def _manifest_bytes(
     snapshot: SnapshotData,
     export_type: ExportType,
     artifact_schema: str,
-    entries: Mapping[str, bytes],
+    entries: StoredEntries,
     counts: Mapping[str, Any],
     policies: Mapping[str, Any],
 ) -> bytes:
-    files = [
-        {
-            "path": path,
-            "sha256": _sha256(content),
-            "size": len(content),
-        }
-        for path, content in _sorted_entries(entries)
-    ]
     return _json_bytes(
         {
             "schema_version": MANIFEST_SCHEMA,
@@ -715,7 +715,7 @@ def _manifest_bytes(
             "snapshot_at": snapshot.snapshot_at.isoformat(),
             "snapshot_schema_version": snapshot.schema_version,
             "snapshot_content_sha256": snapshot.content_sha256,
-            "files": files,
+            "files": entries.checksums(),
             "counts": {
                 **counts,
                 **(
@@ -727,50 +727,6 @@ def _manifest_bytes(
             "policies": dict(policies),
         }
     )
-
-
-class _StoredEntries(Mapping[str, bytes]):
-    """Archive files by path, with their content kept in a file instead of in memory."""
-
-    def __init__(self, storage: IO[bytes]) -> None:
-        self._storage = storage
-        self._spans: dict[str, tuple[int, int]] = {}
-
-    def __setitem__(self, path: str, content: bytes) -> None:
-        self._spans[path] = (self._storage.seek(0, SEEK_END), len(content))
-        self._storage.write(content)
-
-    def __getitem__(self, path: str) -> bytes:
-        start, size = self._spans[path]
-        self._storage.seek(start)
-        return self._storage.read(size)
-
-    def __iter__(self) -> Iterator[str]:
-        return iter(self._spans)
-
-    def __len__(self) -> int:
-        return len(self._spans)
-
-
-def _sorted_entries(entries: Mapping[str, bytes]) -> Iterator[tuple[str, bytes]]:
-    """One file at a time, so stored entries are never all in memory."""
-    for path in sorted(entries):
-        yield path, entries[path]
-
-
-def _zip_bytes(entries: Mapping[str, bytes]) -> bytes:
-    output = BytesIO()
-    _write_zip(entries, output)
-    return output.getvalue()
-
-
-def _write_zip(entries: Mapping[str, bytes], output: IO[bytes]) -> None:
-    with ZipFile(output, "w", compression=ZIP_DEFLATED, compresslevel=9) as bundle:
-        for path, content in _sorted_entries(entries):
-            info = ZipInfo(path, ZIP_TIMESTAMP)
-            info.compress_type = ZIP_DEFLATED
-            info.external_attr = 0o100644 << 16
-            bundle.writestr(info, content, compresslevel=9)
 
 
 def _json_bytes(value: Any) -> bytes:
