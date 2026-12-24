@@ -518,6 +518,7 @@ export default function App({
           fixture={fixture}
           mode={workspace}
           purpose={gapReview ? "gap-review" : "annotation"}
+          locked={reviewBusy}
           onAnnotationsChange={handleAnnotationsChange}
           onSaveStateChange={fixture === DEMO_FIXTURE ? undefined : handleSaveStateChange}
           measuring={measuring}

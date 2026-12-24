@@ -5041,9 +5041,13 @@ kbd {
   font-size: 12px;
 }
 
-.review-bulk {
+.review-bulk,
+.review-bulk [role="alertdialog"] {
   display: grid;
   gap: 6px;
+}
+
+.review-bulk {
   padding: 0 18px 8px;
 }
 

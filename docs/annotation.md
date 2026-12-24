@@ -397,12 +397,13 @@ opened with the queue item's box selected. **Show box list** adds the list of th
 boxes; it starts hidden to give the photo more room.
 **Y** approves the open item, **X** flags it, and the down and up arrows open the next and
 previous one. After a decision the next item opens. Holding a key down decides only once.
+The canvas takes no edits while a decision, a filter change or a sign-off is running.
 
 Filter the queue by reason, by SKU, or both, and **Approve N shown** approves the group after
-a confirmation, up to 500 boxes at a time. Every box still gets its own revision and decision
-row, and its provenance says `"bulk": true`. Flagged boxes and hard pairs are left out and
-need their own decision. When any box in the group changed since the queue loaded, none are
-approved.
+a confirmation, up to 500 boxes at a time. The review keys do nothing while it asks. Every
+box still gets its own revision and decision row, and its provenance says `"bulk": true`.
+Flagged boxes and hard pairs are left out and need their own decision. When any box in the
+group changed since the queue loaded, none are approved.
 
 After saving a correction, refresh the queue before deciding. Approve and Flag append a
 new annotation revision with reviewer provenance and an immutable review-decision row.
@@ -444,7 +445,8 @@ the reviewer can leave them out of the release instead. They stay in the project
 carry over to the next version. The sign-off request then sends
 `{"left_out_image_count": N}` with the number of unfinished photos the reviewer saw. If
 that number has changed, nothing is signed and the route returns
-`review_signoff_unfinished`. A release needs at least one finished photo.
+`review_signoff_unfinished`. A release needs at least one finished photo. Edits that are
+being saved when a sign-off starts are waited for and checked too.
 
 A successful sign-off snapshots the version and records the reviewer and the number of
 photos left out in one database transaction. A version frozen through the general snapshot route before QA

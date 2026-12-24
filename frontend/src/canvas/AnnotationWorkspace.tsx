@@ -92,6 +92,8 @@ type AnnotationWorkspaceProps = {
   openOnAnnotationId?: string;
   // Gives the photo the room of the box list.
   hideBoxList?: boolean;
+  // Takes no edits, because the photo is about to be judged as saved or replaced.
+  locked?: boolean;
   // Adds the review queue's keys to the shortcut list.
   besideReviewQueue?: boolean;
   onAnnotationsChange?: (annotations: AnnotationBox[]) => void;
@@ -115,6 +117,7 @@ export function AnnotationWorkspace({
   purpose = "annotation",
   openOnAnnotationId,
   hideBoxList,
+  locked,
   besideReviewQueue,
   onAnnotationsChange,
   onSaveStateChange,
@@ -209,7 +212,14 @@ export function AnnotationWorkspace({
     select: setSelectedId,
     viewportRef,
   });
-  const duplicateCounterRef = useRef(0);
+  // SAM can answer, and a drag can end, after the canvas was locked or closed.
+  const lockedRef = useRef(locked);
+  useLayoutEffect(() => {
+    lockedRef.current = locked;
+    return () => {
+      lockedRef.current = true;
+    };
+  }, [locked]);
   const {
     pendingPoint: smartBoxPoint,
     message: smartBoxMessage,
@@ -224,10 +234,14 @@ export function AnnotationWorkspace({
     activeAnnotations,
     outlinesProducts,
     onFound: (boxes) => {
+      if (lockedRef.current) {
+        return false;
+      }
       if (boxes.length > 0) {
         addBoxes(boxes);
         closeSkuPicker();
       }
+      return true;
     },
   });
   const {
@@ -261,7 +275,10 @@ export function AnnotationWorkspace({
       }
     },
     onToolMove: polygonDrawing.move,
-    onShapeChanged: (annotationId, { x, y, width, height, polygon }) =>
+    onShapeChanged: (annotationId, { x, y, width, height, polygon }) => {
+      if (lockedRef.current) {
+        return;
+      }
       autosave.edit(annotationId, "update", (box) => ({
         ...box,
         x,
@@ -270,7 +287,8 @@ export function AnnotationWorkspace({
         height,
         polygon,
         confidence: null,
-      })),
+      }));
+    },
     onBoxClicked: (annotationId) => selectAnnotation(annotationId),
     onMarqueeSelect: selectInside,
     onBackgroundClick: () => {
@@ -398,6 +416,13 @@ export function AnnotationWorkspace({
     }
   }, [mode]);
 
+  // Locking takes the focus out of the canvas, and the shortcuts with it.
+  useEffect(() => {
+    if (!locked && document.activeElement === document.body) {
+      viewportRef.current?.focus({ preventScroll: true });
+    }
+  }, [locked]);
+
   function zoomBy(multiplier: number) {
     const viewport = viewportSize(viewportRef.current);
     setTransform((current) =>
@@ -502,10 +527,7 @@ export function AnnotationWorkspace({
       return;
     }
     addBoxes(
-      selectedBoxes.map((box) => {
-        duplicateCounterRef.current += 1;
-        return duplicateBox(box, `${box.id}-copy-${duplicateCounterRef.current}`, fixture);
-      }),
+      selectedBoxes.map((box) => duplicateBox(box, newBoxId(), fixture)),
     );
   }
 
@@ -549,6 +571,9 @@ export function AnnotationWorkspace({
   }
 
   function completeDrawnBox(completed: AnnotationBox) {
+    if (lockedRef.current) {
+      return;
+    }
     setSelectedId(completed.id);
     if (completed.classType === "product" && lastAssignedSku) {
       // Shelves repeat products, so a new box takes the previous SKU through the same
@@ -746,7 +771,7 @@ export function AnnotationWorkspace({
   }
 
   return (
-    <main className="annotation-workspace">
+    <main className="annotation-workspace" inert={locked}>
       {!hideBoxList && (
         <BoxList
           title={isGapReview ? "Visible gaps" : mode === "assign" ? "Verified products" : "Facings"}

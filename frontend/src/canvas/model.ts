@@ -446,10 +446,10 @@ export function skuLabel(box: Pick<AnnotationBox, "classType" | "skuId" | "sku">
 // The shelf row of the box whose center is nearest to a height in the scene, so a new
 // box lands in the row it was drawn on. Without recorded rows it stays automatic.
 export function nearestShelfRow(annotations: AnnotationBox[], y: number): number | null {
-  const rowCandidates = annotations.filter((box) => box.shelfRow !== null);
-  if (rowCandidates.length === 0) {
+  if (!hasRecordedRows(annotations)) {
     return null;
   }
+  const rowCandidates = annotations.filter((box) => box.shelfRow !== null);
   return rowCandidates.reduce((closest, box) =>
     Math.abs(box.y + box.height / 2 - y) < Math.abs(closest.y + closest.height / 2 - y)
       ? box

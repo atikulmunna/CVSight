@@ -242,13 +242,14 @@ def sign_off_dataset_version(
             "dataset version was snapshotted before review sign-off"
         )
 
+    # Locking the photos waits for edits that are being saved, so read the boxes after it.
+    photos = _version_images(connection, dataset_version_id, lock=True)
     rows = _current_annotation_rows(connection, dataset_version_id)
     items = _review_items(connection, dataset_version_id, rows)
     unresolved_count = sum(not item["resolved"] for item in items)
     if unresolved_count:
         raise ReviewSignoffBlockedError(unresolved_count)
 
-    photos = _version_images(connection, dataset_version_id, lock=True)
     unfinished_ids = {photo["id"] for photo in _unfinished(photos)}
     if len(unfinished_ids) != left_out_image_count:
         raise ReviewSignoffUnfinishedError("unfinished photos must be finished or left out")

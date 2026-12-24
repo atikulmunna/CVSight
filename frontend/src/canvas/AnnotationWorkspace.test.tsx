@@ -3,6 +3,7 @@ import { useLayoutEffect } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AnnotationWorkspace } from "./AnnotationWorkspace";
+import { isUuid } from "./liveFixture";
 import { DEMO_FIXTURE } from "./demoFixture";
 
 afterEach(() => {
@@ -543,7 +544,8 @@ describe("AnnotationWorkspace", () => {
 
     fireEvent.keyDown(viewport, { key: "d" });
     expect(container.querySelectorAll(".annotation")).toHaveLength(4);
-    expect(selected()?.getAttribute("data-annotation-id")).toContain("-copy-1");
+    // Only a box with a UUID is safe to send twice after a lost answer.
+    expect(isUuid(selected()!.getAttribute("data-annotation-id")!)).toBe(true);
 
     fireEvent.keyDown(viewport, { key: "r" });
     expect(container.querySelectorAll(".annotation")).toHaveLength(3);
@@ -1044,6 +1046,106 @@ describe("AnnotationWorkspace", () => {
 
     fireEvent.keyDown(viewport, { key: "z", ctrlKey: true });
     expect(container.querySelectorAll(".box-row")).toHaveLength(0);
+  });
+
+  it("adds nothing that SAM finds after the canvas was locked", async () => {
+    const answers = new Map<string, (value: unknown) => void>();
+    vi.stubGlobal("fetch", (input: RequestInfo | URL) => {
+      const route = String(input).split("/").at(-1)!;
+      return ["smart-box", "smart-find"].includes(route)
+        ? new Promise((resolve) => answers.set(route, resolve))
+        : Promise.reject(new TypeError("offline"));
+    });
+    const fixture = { ...DEMO_FIXTURE, annotations: [] };
+    const { container, rerender } = render(<AnnotationWorkspace fixture={fixture} />);
+    const viewport = screen.getByLabelText("Shelf annotation canvas");
+    fireEvent.keyDown(viewport, { key: "m" });
+    fireEvent.pointerDown(viewport, { button: 0, pointerId: 1, clientX: 250, clientY: 250 });
+    fireEvent.change(screen.getByLabelText("Find products named"), {
+      target: { value: "bottle" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Find" }));
+    await waitFor(() => expect(answers.size).toBe(2));
+
+    rerender(<AnnotationWorkspace fixture={fixture} locked />);
+    const polygon = [[300, 120], [360, 120], [360, 210], [300, 210]];
+    await act(async () => {
+      answers.get("smart-box")!(response(200, { x: 100, y: 120, width: 60, height: 90, score: 0.9 }));
+      answers.get("smart-find")!(response(200, { objects: [{ polygon, score: 0.9 }] }));
+    });
+
+    expect(container.querySelector(".smart-box-pending")).toBeNull();
+    expect(container.querySelectorAll(".box-row")).toHaveLength(0);
+    expect(screen.queryByText(/SAM found/)).not.toBeInTheDocument();
+  });
+
+  it("leaves the draft alone when SAM answers after the canvas was closed", async () => {
+    let answer: (value: unknown) => void = () => undefined;
+    const fetchMock = vi.fn((input: RequestInfo | URL) =>
+      String(input).endsWith("/smart-box")
+        ? new Promise((resolve) => {
+            answer = resolve;
+          })
+        : Promise.reject(new TypeError("offline")),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const { unmount } = render(
+      <AnnotationWorkspace fixture={{ ...DEMO_FIXTURE, annotations: [] }} />,
+    );
+    const viewport = screen.getByLabelText("Shelf annotation canvas");
+    fireEvent.keyDown(viewport, { key: "m" });
+    fireEvent.pointerDown(viewport, { button: 0, pointerId: 1, clientX: 250, clientY: 250 });
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.some(([input]) => String(input).endsWith("/smart-box"))).toBe(true),
+    );
+
+    unmount();
+    const draft = JSON.stringify(localStorage);
+    await act(async () => {
+      answer(response(200, { x: 100, y: 120, width: 60, height: 90, score: 0.9 }));
+    });
+
+    expect(JSON.stringify(localStorage)).toBe(draft);
+  });
+
+  it("drops a drag that ends after the canvas was locked", () => {
+    const fixture = { ...DEMO_FIXTURE, annotations: DEMO_FIXTURE.annotations.slice(1, 2) };
+    const { container, rerender } = render(<AnnotationWorkspace fixture={fixture} />);
+    const viewport = screen.getByLabelText("Shelf annotation canvas");
+    const box = () => container.querySelector(".annotation.is-selected .overlay-core")!;
+    const start = box().getAttribute("x");
+    fireEvent.pointerDown(box(), { button: 0, pointerId: 1, clientX: 200, clientY: 200 });
+    fireEvent.pointerMove(viewport, { pointerId: 1, clientX: 260, clientY: 200 });
+    expect(box().getAttribute("x")).not.toBe(start);
+
+    rerender(<AnnotationWorkspace fixture={fixture} locked />);
+    fireEvent.pointerUp(viewport, { pointerId: 1, clientX: 260, clientY: 200 });
+
+    expect(box().getAttribute("x")).toBe(start);
+  });
+
+  it("gives the canvas its shortcuts back once it is unlocked", () => {
+    const fixture = { ...DEMO_FIXTURE, annotations: [] };
+    const canvas = (locked: boolean) => (
+      <>
+        <button type="button">Elsewhere</button>
+        <AnnotationWorkspace fixture={fixture} locked={locked} />
+      </>
+    );
+    const { rerender } = render(canvas(false));
+    const viewport = screen.getByLabelText("Shelf annotation canvas");
+    expect(viewport).toHaveFocus();
+
+    rerender(canvas(true));
+    // A browser takes the focus out of an inert element; jsdom does not.
+    viewport.blur();
+    rerender(canvas(false));
+    expect(viewport).toHaveFocus();
+
+    rerender(canvas(true));
+    screen.getByRole("button", { name: "Elsewhere" }).focus();
+    rerender(canvas(false));
+    expect(viewport).not.toHaveFocus();
   });
 
   it("explains a failed smart box and ignores clicks while one is pending", async () => {
