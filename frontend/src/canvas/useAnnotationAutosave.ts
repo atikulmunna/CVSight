@@ -414,7 +414,7 @@ export function useAnnotationAutosave(fixture: CanvasFixture) {
           const local =
             annotationsRef.current.find((box) => box.id === pending.id) ??
             pending.box;
-          remember(server, pending.box);
+          savedRef.current.set(pending.box.serverId, server);
           setConflict({ local, server, intent: pending.intent });
           setStatus("conflict");
           setMessage("Server and local changes conflict");

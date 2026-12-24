@@ -74,6 +74,8 @@ describe("loadLiveFixture", () => {
 
   it("looks up each distinct SKU name once and shows a failed lookup", async () => {
     const missingSku = "44444444-4444-4444-8444-444444444444";
+    // The built-in placeholder, whose id is not a standard UUID.
+    const unknownSku = "00000000-0000-0000-0000-000000000001";
     const box = (id: string, skuId: string | null) => ({
       id,
       image_id: IMAGE_ID,
@@ -97,6 +99,9 @@ describe("loadLiveFixture", () => {
       if (url === `/api/skus/${SKU_ID}`) {
         return Promise.resolve(response({ id: SKU_ID, name: "Horlicks Chocolate" }));
       }
+      if (url === `/api/skus/${unknownSku}`) {
+        return Promise.resolve(response({ id: unknownSku, name: "Unknown" }));
+      }
       if (url === `/api/skus/${missingSku}`) {
         return Promise.resolve(response({ detail: { code: "sku_not_found" } }, 404));
       }
@@ -118,6 +123,7 @@ describe("loadLiveFixture", () => {
             box("55555555-5555-4555-8555-555555555552", SKU_ID),
             box("55555555-5555-4555-8555-555555555553", missingSku),
             box("55555555-5555-4555-8555-555555555554", null),
+            box("55555555-5555-4555-8555-555555555555", unknownSku),
           ],
         }),
       );
@@ -130,11 +136,12 @@ describe("loadLiveFixture", () => {
       "Horlicks Chocolate",
       "SKU name unavailable",
       "Unknown SKU",
+      "Unknown",
     ]);
     const skuRequests = fetcher.mock.calls.filter(([input]) =>
       String(input).startsWith("/api/skus/"),
     );
-    expect(skuRequests).toHaveLength(2);
+    expect(skuRequests).toHaveLength(3);
   });
 
   it("rejects invalid identifiers before making a request", async () => {

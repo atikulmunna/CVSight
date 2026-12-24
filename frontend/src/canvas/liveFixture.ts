@@ -77,8 +77,21 @@ export async function loadLiveFixture(
   }
 }
 
-// Annotations carry SKU ids only, so the names a reviewer checks against are looked up
-// once per distinct SKU in the image. A failed lookup is shown, not hidden.
+// Annotations carry SKU ids only, so the names a reviewer checks against are looked up.
+// A failed lookup is shown, not hidden.
+export async function loadSkuName(skuId: string, fetcher: Fetcher): Promise<string> {
+  const response = await fetcher(`/api/skus/${encodeURIComponent(skuId)}`, {
+    headers: { Accept: "application/json" },
+  });
+  const body = await responseBody(response);
+  const name =
+    response.ok && body && typeof body === "object"
+      ? (body as Record<string, unknown>).name
+      : null;
+  return typeof name === "string" && name ? name : UNAVAILABLE_SKU_NAME;
+}
+
+// Once per distinct SKU in the image.
 async function loadSkuNames(
   annotations: unknown[],
   fetcher: Fetcher,
@@ -86,22 +99,12 @@ async function loadSkuNames(
   const ids = new Set<string>();
   for (const value of annotations) {
     const skuId = value && typeof value === "object" ? (value as Record<string, unknown>).sku_id : null;
-    if (typeof skuId === "string" && isUuid(skuId)) {
+    if (typeof skuId === "string") {
       ids.add(skuId);
     }
   }
   const entries = await Promise.all(
-    [...ids].map(async (skuId) => {
-      const response = await fetcher(`/api/skus/${encodeURIComponent(skuId)}`, {
-        headers: { Accept: "application/json" },
-      });
-      const body = await responseBody(response);
-      const name =
-        response.ok && body && typeof body === "object"
-          ? (body as Record<string, unknown>).name
-          : null;
-      return [skuId, typeof name === "string" && name ? name : UNAVAILABLE_SKU_NAME] as const;
-    }),
+    [...ids].map(async (skuId) => [skuId, await loadSkuName(skuId, fetcher)] as const),
   );
   return new Map(entries);
 }

@@ -1,4 +1,5 @@
 import type { EditIntent } from "./editing";
+import { loadSkuName } from "./liveFixture";
 import {
   isPolygon,
   type AnnotationBox,
@@ -59,7 +60,13 @@ export async function fetchAnnotation(
   if (!response.ok) {
     throw new AnnotationSaveError(response.status, errorCode(body));
   }
-  return mapAnnotationResponse(body, localBox);
+  const saved = mapAnnotationResponse(body, localBox);
+  if (saved.skuId === localBox.skuId) {
+    return saved;
+  }
+  // Someone else changed the SKU, so the local box's SKU name does not fit.
+  const sku = saved.skuId === null ? "Unknown SKU" : await loadSkuName(saved.skuId, fetcher);
+  return { ...saved, sku };
 }
 
 function saveRequest(

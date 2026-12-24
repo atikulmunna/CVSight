@@ -9,6 +9,7 @@ import { useAnnotationAutosave } from "./useAnnotationAutosave";
 const IMAGE_ID = "00000000-0000-4000-8000-000000000001";
 const ACTIVE_SKU = "00000000-0000-4000-8000-0000000000a1";
 const MERGED_SKU = "00000000-0000-4000-8000-0000000000a2";
+const COLLEAGUE_SKU = "00000000-0000-4000-8000-0000000000a3";
 
 let server: ReturnType<typeof fakeServer>;
 
@@ -101,6 +102,26 @@ describe("useAnnotationAutosave", () => {
     });
     expect(result.current.status).toBe("saved");
     expect(result.current.refused).toEqual([]);
+  });
+
+  it.each([
+    ["another SKU", COLLEAGUE_SKU, "Fanta 250 ml"],
+    ["no SKU", null, "Unknown SKU"],
+  ])("shows the server's name for %s after a conflict", async (_label, skuId, skuName) => {
+    const { result } = openPhoto();
+    act(() => name(result.current, "box-1", ACTIVE_SKU));
+    server.changeElsewhere("box-1", { sku_id: skuId });
+    await act(() => result.current.flush());
+    expect(result.current.status).toBe("conflict");
+
+    act(() => result.current.useServerVersion());
+    expect(boxOf(result.current, "box-1")).toMatchObject({ skuId, sku: skuName });
+
+    // The saved copy has the name too, so a later refused edit goes back to it.
+    act(() => name(result.current, "box-1", MERGED_SKU));
+    await act(() => result.current.flush());
+    act(() => result.current.discardRefused("box-1"));
+    expect(boxOf(result.current, "box-1")).toMatchObject({ skuId, sku: skuName });
   });
 
   it("saves a corrected new box with the decisions made on it", async () => {
@@ -426,14 +447,25 @@ function fakeServer() {
     activeSkus: new Set([ACTIVE_SKU]),
     requests: [] as string[],
     box: (id: string) => boxes.get(id)!,
+    changeElsewhere: (id: string, values: Partial<ServerBox>) => {
+      const current = boxes.get(id)!;
+      boxes.set(id, { ...current, ...values, revision: current.revision + 1 });
+    },
     fetch: vi.fn(async (url: string, init?: RequestInit) => {
       state.requests.push(`${init?.method ?? "GET"} ${url}`);
       await held;
-      return state.failure === null
-        ? save(url, JSON.parse(String(init?.body)))
-        : reply(state.failure, null);
+      if (state.failure !== null) {
+        return reply(state.failure, null);
+      }
+      return init?.body ? save(url, JSON.parse(String(init.body))) : read(url);
     }),
   };
+
+  function read(url: string) {
+    return url === `/api/skus/${COLLEAGUE_SKU}`
+      ? reply(200, { id: COLLEAGUE_SKU, name: "Fanta 250 ml" })
+      : reply(200, boxes.get(url.split("/").at(-1)!));
+  }
 
   function save(url: string, body: Record<string, unknown>) {
     const [, , kind, id, action] = url.split("/");
