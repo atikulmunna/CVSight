@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { AnnotationBox } from "./model";
 import {
+  boxPositions,
   confidenceOrder,
   nearestShelfRow,
   parseCanvasFixture,
@@ -95,6 +96,41 @@ describe("canvas model", () => {
 
     expect(nearestShelfRow(recorded, 95)).toBe(1);
     expect(nearestShelfRow([box("a", 10, 10), box("b", 10, 80)], 95)).toBeNull();
+  });
+
+  describe("box positions", () => {
+    const positions = (boxes: AnnotationBox[]) => Object.fromEntries(boxPositions(boxes));
+
+    it("counts rows and places from 1 and skips deleted boxes", () => {
+      expect(
+        positions([
+          box("c", 10, 80),
+          box("b", 60, 10),
+          { ...box("deleted", 30, 10), lifecycleState: "rejected" },
+          box("a", 10, 12),
+        ]),
+      ).toEqual({ a: "Row 1, #1", b: "Row 1, #2", c: "Row 2, #1" });
+    });
+
+    it("keeps recorded row numbers and says when a row is missing", () => {
+      expect(
+        positions([
+          { ...box("top", 10, 10), shelfRow: 0 },
+          { ...box("lower", 10, 80), shelfRow: 4 },
+          box("unset", 60, 80),
+        ]),
+      ).toEqual({ top: "Row 0, #1", lower: "Row 4, #1", unset: "No row, #1" });
+    });
+
+    it("does not count price labels as shelf rows", () => {
+      expect(
+        positions([
+          box("top", 10, 0),
+          { ...box("price", 10, 50), classType: "shelf_label" },
+          { ...box("gap", 10, 100), classType: "gap" },
+        ]),
+      ).toEqual({ top: "Row 1, #1", price: "Row 1, #1", gap: "Row 2, #1" });
+    });
   });
 
   it("puts the least confident waiting proposals first, then the rest in reading order", () => {

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { counted } from "../counted";
 import {
   CatalogApiError,
   createSku,
@@ -184,7 +185,7 @@ export function CatalogWorkspace({
       setSelectedId(merged.target.id);
       setMergeQuery("");
       setNotice(
-        `Merged SKU and repointed ${merged.repointedAnnotations} annotations`,
+        `Merged SKU and repointed ${counted(merged.repointedAnnotations, "annotation")}`,
       );
     } catch (error) {
       setNotice(errorMessage(error));
@@ -404,7 +405,7 @@ function SkuDetails({
       <section className="reference-section">
         <div>
           <span className="eyebrow">Reference images</span>
-          <strong>{sku.referenceImages.length} images</strong>
+          <strong>{counted(sku.referenceImages.length, "image")}</strong>
         </div>
         <div className="reference-grid">
           {sku.referenceImages.map((reference) => (

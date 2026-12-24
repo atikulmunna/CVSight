@@ -2,7 +2,7 @@ import { memo, type PointerEvent } from "react";
 
 import type { BoxHandle, GeometryHandle, OutlineHandle } from "./editing";
 import type { AnnotationBox, PolygonPoint } from "./model";
-import { MAX_POLYGON_POINTS, overlayCue } from "./model";
+import { MAX_POLYGON_POINTS, overlayCue, skuLabel } from "./model";
 
 type GeometryStart = (
   annotationId: string,
@@ -15,6 +15,8 @@ type SelectHandler = (annotationId: string, extend: boolean) => void;
 
 type AnnotationOverlayProps = {
   annotations: AnnotationBox[];
+  // Each box's shelf row and place, by box id. A box still being drawn has none.
+  positions?: ReadonlyMap<string, string>;
   width: number;
   height: number;
   // The one box that shows handles and can be moved or resized.
@@ -30,6 +32,7 @@ type AnnotationOverlayProps = {
 
 type AnnotationNodeProps = {
   box: AnnotationBox;
+  position: string | undefined;
   selected: boolean;
   editable: boolean;
   interactive: boolean;
@@ -41,6 +44,7 @@ type AnnotationNodeProps = {
 
 const AnnotationNode = memo(function AnnotationNode({
   box,
+  position,
   selected,
   editable,
   interactive,
@@ -57,7 +61,7 @@ const AnnotationNode = memo(function AnnotationNode({
       data-class={box.classType}
       data-nonhue-cue={overlayCue(box)}
       role="button"
-      aria-label={`${box.id}, ${box.sku}, ${box.state}`}
+      aria-label={`${position ?? "New box"}, ${skuLabel(box)}, ${box.state}`}
       onPointerDown={(event) => {
         if (event.button !== 0) {
           return;
@@ -113,6 +117,7 @@ const AnnotationNode = memo(function AnnotationNode({
 
 export const AnnotationOverlay = memo(function AnnotationOverlay({
   annotations,
+  positions,
   width,
   height,
   selectedId,
@@ -153,6 +158,7 @@ export const AnnotationOverlay = memo(function AnnotationOverlay({
       {annotations.map((box) => (
         <AnnotationNode
           box={box}
+          position={positions?.get(box.id)}
           selected={box.id === selectedId || (groupIds?.has(box.id) ?? false)}
           editable={box.id === selectedId}
           interactive={interactive}

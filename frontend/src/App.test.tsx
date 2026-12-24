@@ -331,7 +331,7 @@ describe("App health", () => {
     render(<App imageId={imageId} />);
 
     expect(
-      await screen.findByRole("button", { name: "1 decisions remaining" }),
+      await screen.findByRole("button", { name: "1 decision remaining" }),
     ).toBeDisabled();
   });
 

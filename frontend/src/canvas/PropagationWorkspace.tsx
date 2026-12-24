@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 
 import { AnnotationOverlay } from "./AnnotationOverlay";
-import type { AnnotationBox, CanvasFixture } from "./model";
+import { boxPositions, type AnnotationBox, type CanvasFixture } from "./model";
 import {
   confirmPropagationSuggestions,
   createPropagationSuggestions,
@@ -50,6 +50,11 @@ export function PropagationWorkspace({
       ),
     [annotations],
   );
+  const activeAnnotations = useMemo(
+    () => annotations.filter((annotation) => annotation.lifecycleState !== "rejected"),
+    [annotations],
+  );
+  const positions = useMemo(() => boxPositions(activeAnnotations), [activeAnnotations]);
   const [seedId, setSeedId] = useState<string | null>(seeds[0]?.id ?? null);
   const [suggestionSet, setSuggestionSet] =
     useState<PropagationSuggestionSet | null>(null);
@@ -186,7 +191,7 @@ export function PropagationWorkspace({
           >
             {seeds.map((annotation) => (
               <option value={annotation.id} key={annotation.id}>
-                {annotation.sku} · {annotation.id}
+                {annotation.sku} · {positions.get(annotation.id)}
               </option>
             ))}
           </select>
@@ -209,7 +214,8 @@ export function PropagationWorkspace({
             />
           ))}
           <AnnotationOverlay
-            annotations={annotations}
+            annotations={activeAnnotations}
+            positions={positions}
             width={fixture.width}
             height={fixture.height}
             selectedId={seedId}

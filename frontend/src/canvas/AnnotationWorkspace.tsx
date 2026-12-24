@@ -49,7 +49,13 @@ import { SkuAssignmentPanel } from "./SkuAssignmentPanel";
 import { SmartFindPanel } from "./SmartFindPanel";
 import { SmartPolygonPanel } from "./SmartPolygonPanel";
 import type { AnnotationBox, AnnotationClass, CanvasFixture, ReviewOrder } from "./model";
-import { confidenceOrder, isWaitingProposal, readingRows, spatialReadingOrder } from "./model";
+import {
+  boxPositions,
+  confidenceOrder,
+  isWaitingProposal,
+  readingRows,
+  spatialReadingOrder,
+} from "./model";
 import {
   addToSelection,
   rectBetween,
@@ -143,6 +149,7 @@ export function AnnotationWorkspace({
     [reviewOrder, workspaceAnnotations],
   );
   const shelfRows = useMemo(() => readingRows(workspaceAnnotations), [workspaceAnnotations]);
+  const positions = useMemo(() => boxPositions(activeAnnotations), [activeAnnotations]);
   const confidentProposals = useMemo(
     () =>
       workspaceAnnotations.filter(
@@ -736,6 +743,7 @@ export function AnnotationWorkspace({
       <BoxList
         title={isGapReview ? "Visible gaps" : mode === "assign" ? "Verified products" : "Facings"}
         boxes={orderedAnnotations}
+        positions={positions}
         totalCount={activeAnnotations.length}
         selectedIds={selection.ids}
         focusedId={selectedBox?.id ?? null}
@@ -809,6 +817,7 @@ export function AnnotationWorkspace({
             </div>
             <AnnotationOverlay
               annotations={displayedAnnotations}
+              positions={positions}
               width={fixture.width}
               height={fixture.height}
               selectedId={isGroup ? null : selectedId}
@@ -967,7 +976,13 @@ export function AnnotationWorkspace({
             <span className="eyebrow">
               {isGroup ? "Selection" : isGapReview ? "Selected gap" : "Selected facing"}
             </span>
-            <strong>{isGroup ? `${selectedBoxes.length} boxes` : (selectedBox?.id ?? "None")}</strong>
+            {isGroup ? (
+              <strong>{selectedBoxes.length} boxes</strong>
+            ) : (
+              <strong title={selectedBox?.id}>
+                {selectedBox ? positions.get(selectedBox.id) : "None"}
+              </strong>
+            )}
           </div>
           <span className="panel-count">
             {isGroup

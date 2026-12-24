@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 import { createSku } from "../catalog/api";
+import { counted } from "../counted";
 import { ProjectImageApiError } from "./imagesApi";
 import {
   previewLabeledImport,
@@ -233,7 +234,7 @@ export function LabeledImportPanel({
               onClick={() => void runImport()}
               disabled={busy || preview.images === 0}
             >
-              {phase.name === "importing" ? "Importing" : `Import ${preview.images} images`}
+              {phase.name === "importing" ? "Importing" : `Import ${counted(preview.images, "image")}`}
             </button>
           </div>
         </>

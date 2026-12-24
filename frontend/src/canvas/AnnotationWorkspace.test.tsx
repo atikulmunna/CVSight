@@ -56,7 +56,9 @@ describe("AnnotationWorkspace", () => {
     expect(
       container.querySelector('.box-row[data-annotation-id="B002"]'),
     ).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByText("B002", { selector: ".detail-panel strong" })).toBeInTheDocument();
+    const heading = screen.getByText("Row 0, #2", { selector: ".detail-panel strong" });
+    expect(heading).toHaveAttribute("title", "B002");
+    expect(secondOverlay).toHaveAccessibleName(/^Row 0, #2, /);
 
     const viewport = screen.getByLabelText("Shelf annotation canvas");
     fireEvent.keyDown(viewport, { key: "ArrowRight" });
@@ -64,11 +66,27 @@ describe("AnnotationWorkspace", () => {
       container.querySelector('.annotation[data-annotation-id="B003"]'),
     ).toHaveClass("is-selected");
 
-    const search = screen.getByPlaceholderText("SKU, class, state, or ID");
+    const search = screen.getByPlaceholderText("SKU, class, state, or row");
     fireEvent.keyDown(search, { key: "ArrowRight" });
     expect(
       container.querySelector('.annotation[data-annotation-id="B003"]'),
     ).toHaveClass("is-selected");
+  });
+
+  it.each(["B002", "row 0, #2"])("finds a box by %s", (query) => {
+    const { container } = render(<AnnotationWorkspace fixture={DEMO_FIXTURE} />);
+
+    fireEvent.change(screen.getByLabelText("Search boxes"), { target: { value: query } });
+
+    expect(rowIds(container)[0]).toBe("B002");
+  });
+
+  it("describes a box in plain words", () => {
+    render(<AnnotationWorkspace fixture={twoSavedBoxes()} />);
+
+    expect(screen.getByText("State").nextElementSibling).toHaveTextContent(
+      new RegExp(`^${twoSavedBoxes().annotations[0]!.state}$`),
+    );
   });
 
   it("zooms the shared scene and clears focus with Escape", () => {
@@ -401,12 +419,12 @@ describe("AnnotationWorkspace", () => {
     fireEvent.click(fit);
     expect(scene.style.transform).toBe(opened);
 
-    fireEvent.click(screen.getByRole("option", { name: /local-2/ }));
+    fireEvent.click(screen.getByRole("option", { name: /Row 2, #1/ }));
     expect(scene.style.transform).not.toBe(opened);
 
     // The box the photo opened on is not special once another one was picked.
     fireEvent.click(fit);
-    fireEvent.click(screen.getByRole("option", { name: /local-1/ }));
+    fireEvent.click(screen.getByRole("option", { name: /Row 1, #1/ }));
     expect(scene.style.transform).not.toBe(opened);
   });
 
@@ -1388,7 +1406,7 @@ describe("AnnotationWorkspace", () => {
 
   it("does not run editing shortcuts from an input", () => {
     const { container } = render(<AnnotationWorkspace fixture={DEMO_FIXTURE} />);
-    const search = screen.getByPlaceholderText("SKU, class, state, or ID");
+    const search = screen.getByPlaceholderText("SKU, class, state, or row");
     const selected = container.querySelector<SVGGElement>(".annotation.is-selected");
 
     fireEvent.keyDown(search, { key: "a" });

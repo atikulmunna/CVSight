@@ -15,6 +15,11 @@ Canvas controls:
 
 - `Left Arrow` or `K` selects the previous box in the box list's order.
 - `Right Arrow` or `J` selects the next box.
+- Boxes are named by their place, such as `Row 2, #5`: the shelf row from the top, then
+  the place in it from the left. The name follows the box when boxes are added, moved or
+  deleted; pointing at it shows the permanent ID, and the search finds both. Rows come from
+  the boxes' heights until at least two different rows are set in **Shelf row**, and then
+  show those numbers. Price labels are counted apart from the facings.
 - The box list's **Order** is shelf order, left to right, or **Least confident first**:
   proposals still to decide come first, lowest score first, so the doubtful ones are
   met before the sure ones, and `J` and `K` follow the same order. When proposals are

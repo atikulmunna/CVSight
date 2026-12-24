@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 
 import type { AuthSession } from "../auth/api";
+import { counted } from "../counted";
 import { isMissingProject, loadProject, type ProjectSummary } from "./api";
 import { ProjectBand } from "./ProjectBand";
 import { ProjectsHeader } from "./ProjectsHeader";
@@ -214,7 +215,7 @@ function ProjectOverview({
             detail={
               project.imageCount === 0
                 ? "Upload the first JPEG or PNG shelf photos."
-                : `${project.imageCount} images are available in this project.`
+                : `This project has ${counted(project.imageCount, "image")}.`
             }
             state={project.imageCount === 0 ? "Next" : "Complete"}
             action={<button type="button" onClick={() => onOpenImages(project)}>Open images</button>}
@@ -405,7 +406,7 @@ function annotationProgressDetail(progress: ProjectProgress): string {
   }
   return remaining === 0
     ? "Every box has an accept or reject decision."
-    : `${remaining} boxes still need accept or reject.`;
+    : `${counted(remaining, "box", "boxes")} left to accept or reject.`;
 }
 
 function identityProgressDetail(progress: ProjectProgress): string {
@@ -439,10 +440,12 @@ function annotationActionState(
     return "Start annotating";
   }
   if (decisionsLeft > 0) {
-    return `${decisionsLeft} decisions left`;
+    return `${counted(decisionsLeft, "decision")} left`;
   }
   const identitiesLeft = progress.identity.acceptedProducts - progress.identity.knownProducts;
-  return identitiesLeft > 0 ? `${identitiesLeft} identities left` : "Complete";
+  return identitiesLeft > 0
+    ? `${counted(identitiesLeft, "identity", "identities")} left`
+    : "Complete";
 }
 
 function annotationActionDetail(
@@ -454,11 +457,11 @@ function annotationActionDetail(
   }
   const decisionsLeft = progress.annotations.total - progress.annotations.decided;
   if (decisionsLeft > 0) {
-    return `Record decisions for ${decisionsLeft} remaining boxes before identity cleanup.`;
+    return `Record decisions for ${counted(decisionsLeft, "remaining box", "remaining boxes")} before identity cleanup.`;
   }
   const identitiesLeft = progress.identity.acceptedProducts - progress.identity.knownProducts;
   return identitiesLeft > 0
-    ? `Resolve ${identitiesLeft} Unknown or unassigned product identities.`
+    ? `Resolve ${counted(identitiesLeft, "Unknown or unassigned product identity", "Unknown or unassigned product identities")}.`
     : "Box verification and known SKU identity work are complete.";
 }
 
@@ -481,7 +484,7 @@ function reviewActionState(
   }
   const imagesLeft = progress.images.total - progress.images.finished;
   if (imagesLeft > 0) {
-    return `${imagesLeft} images left`;
+    return `${counted(imagesLeft, "image")} left`;
   }
   return reviewReady ? "Ready for QA" : "Complete";
 }
@@ -499,7 +502,7 @@ function reviewActionDetail(
     return `Resolve ${progress.qa.flaggedAnnotations} flagged ${label} before release.`;
   }
   return imagesLeft > 0
-    ? `Complete image review for ${imagesLeft} remaining images.`
+    ? `Complete image review for ${counted(imagesLeft, "remaining image")}.`
     : "Image review is complete. Resolve the risk queue before release.";
 }
 

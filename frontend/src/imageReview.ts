@@ -1,5 +1,6 @@
 import { isUuid } from "./canvas/liveFixture";
 import type { SaveStatus } from "./canvas/useAnnotationAutosave";
+import { counted } from "./counted";
 
 export type ReviewButtonState = {
   enabled: boolean;
@@ -65,7 +66,7 @@ export function reviewButtonState(
   const label = reviewed
     ? "Image reviewed"
     : unresolvedCount > 0
-      ? `${unresolvedCount} decisions remaining`
+      ? `${counted(unresolvedCount, "decision")} remaining`
       : saveStatus === "saved"
         ? readyLabel
         : UNSAVED_LABELS[saveStatus];
