@@ -10,6 +10,12 @@ from httpx import Response
 from sqlalchemy import Connection, Engine, delete, insert, select, update
 from sqlalchemy.exc import IntegrityError
 
+from shelfsight_api.annotation_service import (
+    accept_image_annotation,
+    assign_annotation_sku,
+    reject_image_annotation,
+    update_image_annotation,
+)
 from shelfsight_api.app import app
 from shelfsight_api.data_model import (
     append_annotation_revision,
@@ -316,6 +322,97 @@ def test_risk_queue_decisions_flags_and_signoff(
     assert any(value.provenance.get("action") == "qa_approve" for value in revisions)
 
 
+@pytest.mark.parametrize("change", ["accept", "edit"])
+def test_reviewer_flag_blocks_signoff_until_a_reviewer_approves(
+    database_engine: Engine,
+    review_target: dict[str, UUID],
+    change: str,
+) -> None:
+    version_id = review_target["version_id"]
+    box_id = review_target["clean_annotation_id"]
+    for annotation_id, revision in (
+        (review_target["propagated_annotation_id"], 1),
+        (review_target["unknown_annotation_id"], 2),
+    ):
+        _decide(version_id, annotation_id, revision=revision, decision="approve")
+    _decide(version_id, box_id, revision=1, decision="flag", note="Check edge alignment")
+
+    with database_engine.begin() as connection:
+        if change == "accept":
+            accept_image_annotation(connection, box_id, 2, "annotator:test")
+        else:
+            moved = _annotation_values(x=88, width=8, sku_id=review_target["first_sku_id"])
+            update_image_annotation(connection, box_id, 2, moved, "annotator:test")
+
+    (item,) = _queue_items(version_id)
+    assert item["annotation_id"] == str(box_id)
+    assert item["annotation_revision"] == 3
+    assert item["resolved"] is False
+    assert [reason["code"] for reason in item["risk_reasons"]] == ["manual_flag"]
+    assert item["decision"]["note"] == "Check edge alignment"
+    blocked = _sign_off(version_id)
+    assert blocked.status_code == 409
+    assert blocked.json()["detail"]["code"] == "review_signoff_blocked"
+
+    approved = _decide(version_id, box_id, revision=3, decision="approve")
+    assert approved.status_code == 200
+    assert approved.json()["decision"]["risk_reasons"] == ["manual_flag"]
+    assert _queue_items(version_id) == []
+
+    with database_engine.begin() as connection:
+        moved = _annotation_values(x=86, width=8, sku_id=review_target["first_sku_id"])
+        update_image_annotation(connection, box_id, 4, moved, "annotator:test")
+    assert _queue_items(version_id) == []
+
+
+def test_reviewer_flag_drops_risks_the_correction_removed(
+    database_engine: Engine,
+    review_target: dict[str, UUID],
+) -> None:
+    version_id = review_target["version_id"]
+    box_id = review_target["unknown_annotation_id"]
+    flagged = _decide(version_id, box_id, revision=2, decision="flag")
+    assert "unknown_status" in flagged.json()["decision"]["risk_reasons"]
+
+    with database_engine.begin() as connection:
+        accept_image_annotation(connection, box_id, 3, "annotator:test")
+        assign_annotation_sku(
+            connection, box_id, 4, review_target["first_sku_id"], "annotator:test"
+        )
+
+    item = next(
+        item for item in _queue_items(version_id) if item["annotation_id"] == str(box_id)
+    )
+    assert [reason["code"] for reason in item["risk_reasons"]] == [
+        "low_agreement",
+        "manual_flag",
+    ]
+
+
+def test_rejected_boxes_and_annotator_flags_leave_the_queue(
+    database_engine: Engine,
+    review_target: dict[str, UUID],
+) -> None:
+    version_id = review_target["version_id"]
+    rejected_id = review_target["clean_annotation_id"]
+    self_flagged_id = review_target["seed_annotation_id"]
+    _decide(version_id, rejected_id, revision=1, decision="flag")
+    with database_engine.begin() as connection:
+        flagged = _annotation_values(
+            x=5, sku_id=review_target["second_sku_id"], review_state="flagged"
+        )
+        update_image_annotation(connection, self_flagged_id, 2, flagged, "annotator:test")
+    queued = {item["annotation_id"] for item in _queue_items(version_id)}
+    assert {str(rejected_id), str(self_flagged_id)} <= queued
+
+    with database_engine.begin() as connection:
+        reject_image_annotation(connection, rejected_id, 2, "annotator:test", None)
+        accept_image_annotation(connection, self_flagged_id, 3, "annotator:test")
+
+    queued = {item["annotation_id"] for item in _queue_items(version_id)}
+    assert not {str(rejected_id), str(self_flagged_id)} & queued
+
+
 @pytest.fixture
 def photo_version(
     database_engine: Engine,
@@ -457,6 +554,12 @@ def _sign_off(version_id: UUID, *, left_out_image_count: int | None = None) -> R
             json=body,
         ),
     )
+
+
+def _queue_items(version_id: UUID) -> list[dict[str, Any]]:
+    response = client.get(f"/api/dataset-versions/{version_id}/review-queue")
+    assert response.status_code == 200
+    return cast(list[dict[str, Any]], response.json()["items"])
 
 
 def _snapshot_at(engine: Engine, version_id: UUID) -> Any:

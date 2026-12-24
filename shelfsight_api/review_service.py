@@ -400,13 +400,10 @@ def _review_items(
     items = []
     for row in rows:
         annotation_id = UUID(str(row["annotation_id"]))
-        key = (annotation_id, int(row["revision"]))
-        decision = decisions.get(key)
-        risk_codes = _risk_codes(row, models.get(annotation_id), suggestions, seed_skus)
-        if decision is not None:
-            for code in decision["risk_reasons"]:
-                if code in RISK_REASONS and code not in risk_codes:
-                    risk_codes.append(code)
+        revision = int(row["revision"])
+        decision = _standing_decision(decisions.get(annotation_id), revision)
+        current_risks = _risk_codes(row, models.get(annotation_id), suggestions, seed_skus)
+        risk_codes = list(dict.fromkeys(current_risks + _decided_risks(decision, revision)))
         if not risk_codes:
             continue
         reasons = [_risk_reason(code) for code in risk_codes]
@@ -414,7 +411,7 @@ def _review_items(
         items.append(
             {
                 "annotation_id": annotation_id,
-                "annotation_revision": int(row["revision"]),
+                "annotation_revision": revision,
                 "image_id": row["image_id"],
                 "image_name": row["original_filename"],
                 "image_url": f"/api/images/{row['image_id']}/media/canonical",
@@ -432,6 +429,27 @@ def _review_items(
         items,
         key=lambda item: (-int(item["risk_score"]), str(item["annotation_id"])),
     )
+
+
+def _standing_decision(
+    latest: dict[str, Any] | None,
+    revision: int,
+) -> dict[str, Any] | None:
+    """A flag stands until a reviewer decides again. An approval covers one revision."""
+    if latest is None:
+        return None
+    if latest["decision"] == "flagged" or latest["annotation_revision"] == revision:
+        return latest
+    return None
+
+
+def _decided_risks(decision: Mapping[str, Any] | None, revision: int) -> list[str]:
+    if decision is None:
+        return []
+    if decision["annotation_revision"] == revision:
+        return [code for code in decision["risk_reasons"] if code in RISK_REASONS]
+    # The box changed after the flag, which may have removed the other risks.
+    return ["manual_flag"]
 
 
 def _risk_codes(
@@ -536,20 +554,17 @@ def _latest_decisions(
     connection: Connection,
     dataset_version_id: UUID,
     annotation_ids: list[UUID],
-) -> dict[tuple[UUID, int], dict[str, Any]]:
+) -> dict[UUID, dict[str, Any]]:
+    # Every decision writes a new revision, so the highest one is the latest.
     rows = connection.execute(
         select(review_decisions)
         .where(
             review_decisions.c.dataset_version_id == dataset_version_id,
             _is_one_of(review_decisions.c.annotation_id, annotation_ids),
         )
-        .order_by(review_decisions.c.created_at.desc(), review_decisions.c.id.desc())
+        .order_by(review_decisions.c.annotation_revision)
     ).mappings()
-    decisions: dict[tuple[UUID, int], dict[str, Any]] = {}
-    for row in rows:
-        key = (UUID(str(row["annotation_id"])), int(row["annotation_revision"]))
-        decisions.setdefault(key, dict(row))
-    return decisions
+    return {UUID(str(row["annotation_id"])): dict(row) for row in rows}
 
 
 def _has_seed_conflict(

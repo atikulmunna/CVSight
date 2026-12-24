@@ -382,6 +382,11 @@ After saving a correction, refresh the queue before deciding. Approve and Flag a
 new annotation revision with reviewer provenance and an immutable review-decision row.
 A stale item returns a conflict instead of overwriting the corrected revision.
 
+A reviewer's flag stays in the queue until a reviewer approves the box, even after an
+annotator corrects or accepts it. Rejecting the box removes it. An approval covers only the
+revision it was given for. A flag that an annotator set in the canvas is cleared by
+accepting the box.
+
 When the selected item is a product box with an assigned SKU, the panel below the
 queue shows a lineup for that SKU: its reference photos, the crop of the box under
 review, and every other accepted product box with the same SKU in this version, ordered
