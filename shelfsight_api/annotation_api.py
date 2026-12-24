@@ -69,6 +69,8 @@ class AnnotationFields(BaseModel):
 
 class CreateAnnotationRequest(AnnotationFields):
     lifecycle_state: Literal["proposed", "verified"] = "proposed"
+    # Chosen by the browser, so a box sent again after a lost answer is created once.
+    id: UUID | None = None
 
 
 class UpdateAnnotationRequest(AnnotationFields):
@@ -212,8 +214,9 @@ def create_annotation(
             row = create_image_annotation(
                 connection,
                 image_id,
-                request.model_dump(),
+                request.model_dump(exclude={"id"}),
                 actor,
+                annotation_id=request.id,
             )
         return AnnotationResponse.model_validate(row)
     except Exception as error:

@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { createDrawnBox, localBoxId, type ScenePoint } from "./editing";
+import { createDrawnBox, newBoxId, type ScenePoint } from "./editing";
 import type { AnnotationBox, CanvasFixture } from "./model";
 import { nearestShelfRow } from "./model";
 import { requestSmartBox, SmartBoxError, smartBoxMessage } from "./smartBoxApi";
@@ -32,7 +32,7 @@ export function useSmartBox({ fixture, activeAnnotations, onBox }: SmartBoxOptio
       });
       const box = createDrawnBox(
         "product",
-        localBoxId("smart"),
+        newBoxId(),
         image.id,
         imageIndex,
         { x: image.x + found.x, y: image.y + found.y },

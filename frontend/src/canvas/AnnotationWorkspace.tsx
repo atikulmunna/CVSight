@@ -17,7 +17,7 @@ import {
   changeBoxClass,
   duplicateBox,
   flagBox,
-  localBoxId,
+  newBoxId,
   nudgeBox,
   pasteBox,
   rejectBox,
@@ -519,11 +519,10 @@ export function AnnotationWorkspace({
     if (!copied) {
       return;
     }
-    const batch = localBoxId("pasted");
     const pasted = copied.boxes
       .filter((box) => !isGapReview || box.classType === "gap")
-      .map((box, index) =>
-        pasteBox(box, `${batch}-${index}`, copied.images[box.imageIndex], fixture.images),
+      .map((box) =>
+        pasteBox(box, newBoxId(), copied.images[box.imageIndex], fixture.images),
       );
     if (pasted.length === 0) {
       return;

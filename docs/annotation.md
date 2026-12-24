@@ -451,6 +451,11 @@ cannot select or override the audit actor. Coordinates are pixels in the canonic
 image coordinate system. Boxes must have positive dimensions and remain inside the
 canonical image bounds.
 
+A create request may carry the box's own `id`, a UUID chosen by the client. Sending the
+same box again returns it as it stands now instead of creating a second one. The canvas
+always sends an `id`, so a lost answer or a photo open in two tabs does not duplicate a
+box. The same `id` with other content returns HTTP 409 with `stale_revision`.
+
 The available routes are:
 
 - `GET /api/images/{image_id}/annotations`

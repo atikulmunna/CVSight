@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from httpx import Response
 from sqlalchemy import Engine, delete, insert, select, update
 
 from shelfsight_api.app import app
@@ -217,6 +219,79 @@ def test_create_and_read_annotation_records_actor_and_provenance(
             select(images.c.status).where(images.c.id == image_id)
         ).scalar_one()
     assert image_status == "in_progress"
+
+
+def _send_box(
+    image_id: UUID, sku_id: UUID, box_id: UUID, **overrides: Any
+) -> Response:
+    response: Response = client.post(
+        f"/api/images/{image_id}/annotations",
+        headers=ACTOR_HEADERS,
+        json=annotation_payload(sku_id, id=str(box_id), **overrides),
+    )
+    return response
+
+
+def test_a_box_sent_again_is_created_once(
+    database_engine: Engine,
+    annotation_target: tuple[UUID, UUID, UUID],
+) -> None:
+    dataset_id, image_id, sku_id = annotation_target
+    use_instance_segmentation(database_engine, dataset_id)
+    box_id = uuid4()
+
+    created = _send_box(image_id, sku_id, box_id, polygon=SQUARE)
+    assert created.status_code == 201
+    assert created.json()["id"] == str(box_id)
+    accepted = client.post(
+        f"/api/annotations/{box_id}/accept",
+        headers=ACTOR_HEADERS,
+        json={"expected_revision": 1},
+    ).json()
+    with database_engine.begin() as connection:
+        connection.execute(
+            update(images).where(images.c.id == image_id).values(status="reviewed")
+        )
+
+    # The first answer may have been lost, so the box as it stands now is the answer.
+    repeated = _send_box(image_id, sku_id, box_id, polygon=SQUARE)
+
+    assert repeated.status_code == 201
+    assert repeated.json() == accepted
+    assert client.get(f"/api/images/{image_id}/annotations").json()["annotations"] == [accepted]
+    with database_engine.connect() as connection:
+        image_status = connection.execute(
+            select(images.c.status).where(images.c.id == image_id)
+        ).scalar_one()
+    assert image_status == "reviewed"
+
+
+def test_a_box_sent_from_two_tabs_at_once_is_created_once(
+    annotation_target: tuple[UUID, UUID, UUID],
+) -> None:
+    _, image_id, sku_id = annotation_target
+    box_id = uuid4()
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        responses = list(pool.map(lambda _: _send_box(image_id, sku_id, box_id), range(6)))
+
+    assert [response.status_code for response in responses] == [201] * 6
+    boxes = client.get(f"/api/images/{image_id}/annotations").json()["annotations"]
+    assert [box["id"] for box in boxes] == [str(box_id)]
+
+
+def test_a_known_box_id_with_other_content_is_a_conflict(
+    annotation_target: tuple[UUID, UUID, UUID],
+) -> None:
+    _, image_id, sku_id = annotation_target
+    box_id = uuid4()
+    _send_box(image_id, sku_id, box_id)
+
+    moved = _send_box(image_id, sku_id, box_id, x=12)
+
+    assert moved.status_code == 409
+    assert moved.json()["detail"]["code"] == "stale_revision"
+    assert client.get(f"/api/annotations/{box_id}").json()["x"] == 10
 
 
 def test_update_requires_current_revision_and_preserves_newer_work(

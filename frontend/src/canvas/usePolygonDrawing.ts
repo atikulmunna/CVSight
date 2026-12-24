@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { createOutlinedBox, localBoxId, pointOnImage, type ScenePoint } from "./editing";
+import { createOutlinedBox, newBoxId, pointOnImage, type ScenePoint } from "./editing";
 import {
   MAX_POLYGON_POINTS,
   nearestShelfRow,
@@ -69,7 +69,7 @@ export function usePolygonDrawing({ fixture, activeAnnotations, onBox }: Polygon
     }
     const image = fixture.images[draft.imageIndex]!;
     const box = createOutlinedBox(
-      localBoxId("polygon"),
+      newBoxId(),
       image.id,
       draft.imageIndex,
       draft.points,

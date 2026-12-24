@@ -1,5 +1,5 @@
 import type { EditIntent } from "./editing";
-import { loadSkuName } from "./liveFixture";
+import { isUuid, loadSkuName } from "./liveFixture";
 import {
   isPolygon,
   type AnnotationBox,
@@ -83,6 +83,8 @@ function saveRequest(
       body: {
         ...annotationFields(box),
         lifecycle_state: "proposed",
+        // Drafts from before boxes had a UUID still have to save.
+        ...(isUuid(box.id) && { id: box.id }),
       },
     };
   }

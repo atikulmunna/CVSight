@@ -90,6 +90,21 @@ describe("annotation API client", () => {
     });
   });
 
+  it.each([
+    ["the id a new box was given", "7f3c2a10-5b7e-4c1d-9a52-0d6f1f0a9b11", true],
+    // A draft left by an older version of the app.
+    ["no id the server would refuse", "product-1790000000000-1", false],
+  ])("creates a box with %s", async (_label, id, sent) => {
+    const fetcher = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
+    const box = { ...BOX, id, serverId: null, revision: null };
+
+    await saveAnnotation(box, "create", fetcher).catch(() => {});
+
+    const body = JSON.parse(String(fetcher.mock.calls[0]![1].body)) as Record<string, unknown>;
+    expect("id" in body).toBe(sent);
+    expect(body.id).toBe(sent ? id : undefined);
+  });
+
   it("sends SKU assignment through the dedicated audited action", async () => {
     const fetcher = vi.fn().mockResolvedValue(
       response(
