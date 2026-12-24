@@ -19,10 +19,12 @@ import { GapReviewNavigator } from "./GapReviewNavigator";
 import { loadGapReviewManifest, type GapReviewManifest } from "./gapReview";
 import { ImageReviewBar } from "./ImageReviewBar";
 import { loadImageReviewed, markImageReviewed } from "./imageReview";
+import { PhotoPlaceholder } from "./PhotoPlaceholder";
 import { loadImageNeighbors, type ImageNeighbors } from "./projects/imagesApi";
 import { ReviewWorkspace } from "./review/ReviewWorkspace";
 import type { SaveStatus } from "./canvas/useAnnotationAutosave";
 import { workspacesForRole, type Workspace } from "./workspace";
+import { WorkspaceProgress } from "./WorkspaceProgress";
 
 type ApiStatus = "checking" | "online" | "unavailable";
 
@@ -40,6 +42,21 @@ type HealthResponse = {
 
 function editsPhoto(workspace: Workspace): workspace is "verify" | "assign" {
   return workspace === "verify" || workspace === "assign";
+}
+
+function photoPath(fixture: CanvasFixture | null): string {
+  return fixture ? ` / ${fixture.name.toLowerCase().replaceAll(" ", "-")}` : "";
+}
+
+function requestsPhoto(routedImageId: string | null | undefined): boolean {
+  const parameters = new URLSearchParams(window.location.search);
+  const benchmark = parameters.get("benchmark");
+  return (
+    Boolean(routedImageId ?? parameters.get("image")) ||
+    parameters.get("fixture") === "local" ||
+    benchmark === "gap" ||
+    benchmark === "gap-truth"
+  );
 }
 
 function isHealthResponse(value: unknown): value is HealthResponse {
@@ -79,11 +96,15 @@ export default function App({
   const samStatus = useSamStatus();
   // The canvas performance check is for measuring the canvas on the local fixture.
   const measuring = new URLSearchParams(window.location.search).get("fixture") === "local";
-  const [fixture, setFixture] = useState<CanvasFixture>(DEMO_FIXTURE);
+  // Null until the requested photo loads. The demo photo is only for a URL without one.
+  const [fixture, setFixture] = useState<CanvasFixture | null>(() =>
+    requestsPhoto(routedImageId) ? null : DEMO_FIXTURE,
+  );
   const [liveAnnotations, setLiveAnnotations] = useState<AnnotationBox[]>(
-    DEMO_FIXTURE.annotations,
+    fixture?.annotations ?? [],
   );
   const [fixtureError, setFixtureError] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [gapReview, setGapReview] = useState<GapReviewManifest | null>(null);
   const [gapReviewIndex, setGapReviewIndex] = useState(0);
   const [reviewBusy, setReviewBusy] = useState(false);
@@ -142,10 +163,9 @@ export default function App({
   useEffect(() => {
     const parameters = new URLSearchParams(window.location.search);
     const imageId = routedImageId ?? parameters.get("image");
-    const localFixture = parameters.get("fixture") === "local";
     const benchmark = parameters.get("benchmark");
     const gapReviewRequested = benchmark === "gap" || benchmark === "gap-truth";
-    if (!imageId && !localFixture && !gapReviewRequested) {
+    if (!requestsPhoto(routedImageId)) {
       return;
     }
     const controller = new AbortController();
@@ -211,7 +231,12 @@ export default function App({
 
     void loadRequestedFixture();
     return () => controller.abort();
-  }, [routedImageId]);
+  }, [loadAttempt, routedImageId]);
+
+  function retryPhoto() {
+    setFixtureError(false);
+    setLoadAttempt((attempt) => attempt + 1);
+  }
 
   async function saveEdits(): Promise<boolean> {
     setReviewBusy(true);
@@ -299,7 +324,9 @@ export default function App({
     ? gapReview.items[gapReviewIndex]!.imageId
     : routedImageId ?? null;
   const reviewImageLoaded =
-    reviewImageId !== null && fixture.images.some((image) => image.id === reviewImageId);
+    reviewImageId !== null &&
+    fixture !== null &&
+    fixture.images.some((image) => image.id === reviewImageId);
 
   // Photo navigation follows the project's image grid; it needs the project route.
   const canNavigate = Boolean(onOpenImage);
@@ -346,29 +373,6 @@ export default function App({
     }
   }
 
-  const progress = useMemo(() => {
-    const active = liveAnnotations.filter(
-      (box) => box.lifecycleState !== "rejected",
-    );
-    const verified = active.filter((box) => box.state === "verified").length;
-    return {
-      verified,
-      total: active.length,
-      percent: active.length === 0 ? 0 : Math.round((verified / active.length) * 100),
-    };
-  }, [liveAnnotations]);
-  const assignmentProgress = useMemo(() => {
-    const targets = liveAnnotations.filter(
-      (box) =>
-        box.classType === "product" &&
-        box.lifecycleState === "verified" &&
-        box.reviewState === "accepted",
-    );
-    return {
-      assigned: targets.filter((box) => box.skuId !== null).length,
-      total: targets.length,
-    };
-  }, [liveAnnotations]);
   const unresolvedCount = useMemo(
     () =>
       liveAnnotations.filter(
@@ -399,13 +403,11 @@ export default function App({
               onClick={() => void leavePhoto(onExitWorkspace)}
             >
               {projectLabel ?? "Project"}
-              {routedImageId
-                ? ` / ${fixture.name.toLowerCase().replaceAll(" ", "-")}`
-                : ""}
+              {routedImageId ? photoPath(fixture) : ""}
             </button>
           ) : (
             <span className="project-path">
-              retail-q3-audit / {fixture.name.toLowerCase().replaceAll(" ", "-")}
+              {`retail-q3-audit${photoPath(fixture)}`}
             </span>
           )}
         </div>
@@ -468,48 +470,18 @@ export default function App({
               <span className={`role-chip ${currentUser.role}`}>{currentUser.role}</span>
             </span>
           )}
-          {fixtureError && (
+          {fixtureError && fixture && (
             <span className="fixture-error">Image workspace unavailable</span>
           )}
           <span className={`api-status ${apiStatus}`}>API {apiStatus}</span>
           {samStatus && (
             <span className={`sam-status ${samStatus}`}>{SAM_STATUS_LABELS[samStatus]}</span>
           )}
-          {gapReview ? (
-            <span>
-              {liveAnnotations.filter(
-                (box) =>
-                  box.classType === "gap" &&
-                  box.lifecycleState === "verified" &&
-                  box.reviewState === "accepted",
-              ).length}
-              /{liveAnnotations.filter((box) => box.lifecycleState !== "rejected").length} gaps accepted
-            </span>
-          ) : workspace === "verify" ? (
-            <>
-              <span>
-                {progress.verified}/{progress.total} verified
-              </span>
-              <span
-                className="progress-track"
-                aria-label={`${progress.percent}% verified`}
-              >
-                <span style={{ width: `${progress.percent}%` }} />
-              </span>
-            </>
-          ) : workspace === "assign" ? (
-            <span>
-              {assignmentProgress.assigned}/{assignmentProgress.total} assigned
-            </span>
-          ) : workspace === "propagate" ? (
-            <span>Human confirmation required</span>
-          ) : workspace === "review" ? (
-            <span>Blocking risks must be cleared</span>
-          ) : workspace === "analytics" ? (
-            <span>Verified snapshot metrics</span>
-          ) : (
-            <span>Catalog management</span>
-          )}
+          <WorkspaceProgress
+            workspace={workspace}
+            reviewsGaps={gapReview !== null}
+            annotations={fixture && liveAnnotations}
+          />
           {onLogout && (
             <button className="logout-button" type="button" onClick={() => void leavePhoto(() => void onLogout())}>
               Sign out
@@ -545,7 +517,7 @@ export default function App({
           onMarkReviewed={() => void markCurrentImageReviewed(true)}
         />
       )}
-      {editsPhoto(workspace) ? (
+      {editsPhoto(workspace) && fixture ? (
         <AnnotationWorkspace
           fixture={fixture}
           mode={workspace}
@@ -555,7 +527,7 @@ export default function App({
           measuring={measuring}
           key={`${fixture.images.map((image) => image.id).join(",")}:${workspace}`}
         />
-      ) : workspace === "propagate" ? (
+      ) : workspace === "propagate" && fixture ? (
         <PropagationWorkspace
           fixture={{ ...fixture, annotations: liveAnnotations }}
           annotations={liveAnnotations}
@@ -569,8 +541,10 @@ export default function App({
         />
       ) : workspace === "analytics" ? (
         <AnalyticsWorkspace datasetVersionId={datasetVersionId} />
-      ) : (
+      ) : workspace === "catalog" ? (
         <CatalogWorkspace />
+      ) : (
+        <PhotoPlaceholder failed={fixtureError} onRetry={retryPhoto} />
       )}
     </div>
   );

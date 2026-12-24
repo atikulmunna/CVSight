@@ -241,6 +241,67 @@ describe("App health", () => {
     expect(screen.queryByText("Image workspace unavailable")).not.toBeInTheDocument();
   });
 
+  it("shows no boxes until the requested photo has loaded", async () => {
+    const imageId = "11111111-1111-4111-8111-111111111111";
+    const load = liveImageFetch(imageId, "verified", "accepted");
+    let answer = () => {};
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      await answered;
+      return load(input, init);
+    });
+    render(<App imageId={imageId} projectLabel="Pilot project" onExitWorkspace={vi.fn()} />);
+
+    expect(screen.getByRole("status")).toHaveTextContent("Loading photo");
+    expect(screen.getByRole("button", { name: "Pilot project" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Shelf annotation canvas")).not.toBeInTheDocument();
+    expect(screen.queryByText(/verified$/)).not.toBeInTheDocument();
+
+    answer();
+    expect(await screen.findByText("pilot-shelf.jpg")).toBeInTheDocument();
+    expect(screen.getByText("1/1 verified")).toBeInTheDocument();
+    expect(screen.queryByText("Loading photo")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["the verify workspace", "verify"],
+    ["the propagate workspace", "propagate"],
+  ] as const)("offers to try again when a photo cannot load in %s", async (_name, workspace) => {
+    const imageId = "11111111-1111-4111-8111-111111111111";
+    const load = liveImageFetch(imageId, "verified", "accepted");
+    let online = false;
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
+      online ? load(input, init) : Promise.reject(new TypeError("offline")),
+    );
+    render(<App imageId={imageId} initialWorkspace={workspace} />);
+
+    const failure = await screen.findByRole("alert");
+    expect(failure).toHaveTextContent("This photo could not be loaded");
+    expect(screen.queryByLabelText("Shelf annotation canvas")).not.toBeInTheDocument();
+    expect(screen.queryByText("Label propagation")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Accept/ })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("could not be loaded");
+
+    online = true;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    expect(screen.getByText("retail-q3-audit / pilot-shelf.jpg")).toBeInTheDocument();
+  });
+
+  it("keeps the other workspaces open when the photo cannot load", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("offline")));
+    render(<App imageId="11111111-1111-4111-8111-111111111111" />);
+    await screen.findByRole("alert");
+
+    fireEvent.click(screen.getByRole("button", { name: "SKU catalog" }));
+    expect(screen.getByLabelText("SKU catalog search")).toBeInTheDocument();
+    expect(screen.queryByText("This photo could not be loaded")).not.toBeInTheDocument();
+  });
+
   it("marks a routed project image reviewed once every box is decided", async () => {
     const imageId = "11111111-1111-4111-8111-111111111111";
     const fetcher = liveImageFetch(imageId, "verified", "accepted");

@@ -131,7 +131,9 @@ http://127.0.0.1:5173/projects/{project_id}/annotate/{image_id}
 The workspace loads the canonical managed image and current annotation revisions.
 Verification, geometry edits, and SKU assignment use the API autosave path. Reloading
 the same URL restores server state, with an image-specific local draft used only for
-interrupted saves.
+interrupted saves. Until the photo has loaded, the workspace shows no boxes. If it cannot
+load, the workspace says so and offers **Try again**. The built-in demo photo appears only
+for a URL that names no photo.
 
 Workspace routes are bookmarkable:
 
