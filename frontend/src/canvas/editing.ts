@@ -285,7 +285,7 @@ export function createDrawnBox(
   start: ScenePoint,
   end: ScenePoint,
   bounds: SceneBounds,
-  shelfRow: number,
+  shelfRow: number | null,
 ): AnnotationBox | null {
   const left = clamp(Math.min(start.x, end.x), 0, bounds.width);
   const top = clamp(Math.min(start.y, end.y), 0, bounds.height);
@@ -325,7 +325,7 @@ export function createOutlinedBox(
   imageIndex: number,
   outline: PolygonPoint[],
   bounds: SceneBounds,
-  shelfRow: number,
+  shelfRow: number | null,
 ): AnnotationBox | null {
   const { x, y, width, height } = outlineBounds(outline);
   const box = createDrawnBox(

@@ -20,7 +20,7 @@ type ProposalContext = {
   // Instance segmentation projects keep the outline; detection projects keep the box.
   keepOutlines: boolean;
   newId: () => string;
-  shelfRowAt: (y: number) => number;
+  shelfRowAt: (y: number) => number | null;
 };
 
 // SAM's finds as new product proposals on the canvas. Each outline is thinned the way a

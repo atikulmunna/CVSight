@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { AnnotationBox } from "./model";
 import {
   confidenceOrder,
+  nearestShelfRow,
   parseCanvasFixture,
   readingRows,
   spatialReadingOrder,
@@ -71,6 +72,29 @@ describe("canvas model", () => {
       { ...box("y", 50, 10), shelfRow: 1 },
     ];
     expect(readingRows(recorded).map((row) => row.map(({ id }) => id))).toEqual([["x"], ["y"]]);
+  });
+
+  it("ignores a recorded row that every box shares, because it tells no shelves apart", () => {
+    const boxes = [
+      { ...box("low", 10, 80), shelfRow: 0 },
+      { ...box("high", 50, 10), shelfRow: 0 },
+      box("high-left", 10, 10),
+    ];
+
+    expect(readingRows(boxes).map((row) => row.map(({ id }) => id))).toEqual([
+      ["high-left", "high"],
+      ["low"],
+    ]);
+  });
+
+  it("gives a new box the nearest recorded row, or none when no row is recorded", () => {
+    const recorded = [
+      { ...box("top", 10, 10), shelfRow: 0 },
+      { ...box("lower", 10, 80), shelfRow: 1 },
+    ];
+
+    expect(nearestShelfRow(recorded, 95)).toBe(1);
+    expect(nearestShelfRow([box("a", 10, 10), box("b", 10, 80)], 95)).toBeNull();
   });
 
   it("puts the least confident waiting proposals first, then the rest in reading order", () => {
