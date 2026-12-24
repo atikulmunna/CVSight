@@ -44,7 +44,7 @@ export function ProjectBand({
           </div>
           {status}
         </div>
-        {rail && <ShelfRail total={rail.total} reviewed={rail.reviewed} />}
+        {rail && <ShelfRail total={rail.total} finished={rail.finished} />}
         <ProjectNavigation
           active={active}
           currentUser={currentUser}
@@ -63,18 +63,18 @@ export function ProjectBand({
 
 type ShelfRailProps = {
   total: number;
-  reviewed: number;
+  finished: number;
 };
 
 const RAIL_SLOTS = 36;
 
-// The rail draws review progress as shelf facings filling up instead of a plain bar.
-export function ShelfRail({ total, reviewed }: ShelfRailProps) {
-  const filled = total === 0 ? 0 : Math.round((Math.min(reviewed, total) / total) * RAIL_SLOTS);
+// The rail draws finished images as shelf facings filling up instead of a plain bar.
+export function ShelfRail({ total, finished }: ShelfRailProps) {
+  const filled = total === 0 ? 0 : Math.round((Math.min(finished, total) / total) * RAIL_SLOTS);
   const label =
     total === 0
       ? "No shelf images yet"
-      : `${reviewed} of ${total} ${total === 1 ? "image" : "images"} reviewed`;
+      : `${finished} of ${total} ${total === 1 ? "image" : "images"} finished`;
   return (
     <div className="shelf-rail" role="img" aria-label={label}>
       <span className="shelf-rail-slots" aria-hidden="true">

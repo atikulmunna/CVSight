@@ -312,6 +312,7 @@ def test_dataset_version_progress_tracks_decisions_identity_and_qa(
     version_id = created["open_version_id"]
     first_image_id = uuid4()
     second_image_id = uuid4()
+    imported_image_id = uuid4()
     known_sku_id = uuid4()
 
     with database_engine.begin() as connection:
@@ -329,6 +330,7 @@ def test_dataset_version_progress_tracks_decisions_identity_and_qa(
             [
                 _progress_image(dataset_id, first_image_id, "in_progress"),
                 _progress_image(dataset_id, second_image_id, "reviewed"),
+                _progress_image(dataset_id, imported_image_id, "labeled"),
             ],
         )
         connection.execute(
@@ -343,6 +345,11 @@ def test_dataset_version_progress_tracks_decisions_identity_and_qa(
                     "dataset_id": dataset_id,
                     "dataset_version_id": version_id,
                     "image_id": second_image_id,
+                },
+                {
+                    "dataset_id": dataset_id,
+                    "dataset_version_id": version_id,
+                    "image_id": imported_image_id,
                 },
             ],
         )
@@ -369,7 +376,8 @@ def test_dataset_version_progress_tracks_decisions_identity_and_qa(
     assert response.status_code == 200
     assert response.json() == {
         "dataset_version_id": version_id,
-        "images": {"total": 2},
+        # Photos imported with verified labels are finished without a review.
+        "images": {"total": 3, "finished": 2},
         "annotations": {"total": 5, "decided": 4},
         "identity": {
             "accepted_products": 2,

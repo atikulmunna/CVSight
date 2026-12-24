@@ -321,8 +321,8 @@ before project types existed are detection projects.
 After creation, the web app opens the new project overview and shows a first-image
 checklist. The checklist leads the owner to upload a shelf image, open it, correct and
 decide its boxes, assign identities as needed, wait for saved changes, and mark the
-image reviewed. Matching guidance on the Images page disappears after a reviewed
-image is present.
+image reviewed. The checklist and the matching guidance on the Images page disappear once
+an image is reviewed or was imported with verified labels.
 
 ## Similarity propagation
 

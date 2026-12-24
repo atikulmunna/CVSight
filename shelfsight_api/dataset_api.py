@@ -119,6 +119,7 @@ class DatasetSummaryResponse(BaseModel):
 
 class ProgressImagesResponse(BaseModel):
     total: int
+    finished: int
 
 
 class ProgressAnnotationsResponse(BaseModel):

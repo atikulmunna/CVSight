@@ -268,7 +268,7 @@ export function ProjectImagesPage({
           />
         )}
 
-        {filter === "all" && imageStatus === "ready" && !images.some((image) => image.status === "reviewed") && (
+        {filter === "all" && imageStatus === "ready" && !images.some(({ status }) => status === "reviewed" || status === "labeled") && (
           <section className="first-image-guide" aria-label="First image guidance">
             <span>{images.length === 0 ? "Step 2 of 3" : "Step 3 of 3"}</span>
             <div>

@@ -38,7 +38,7 @@ afterEach(() => {
 });
 
 describe("ProjectsPage", () => {
-  it("lists each project with its photos, details and reviewed progress", async () => {
+  it("lists each project with its photos, details and finished images", async () => {
     const fetcher = stubApi((versionId) => Promise.resolve(response(
       200,
       versionId === VERSION_ID
@@ -49,7 +49,7 @@ describe("ProjectsPage", () => {
 
     expect(await screen.findByRole("table", { name: "2 projects" })).toBeInTheDocument();
     const row = screen.getByRole("row", { name: /Retail Q3 audit/ });
-    expect(await within(row).findByText("4 of 10 reviewed")).toBeInTheDocument();
+    expect(await within(row).findByText("4 of 10 finished")).toBeInTheDocument();
     expect(within(row).getByText("Dhaka stores")).toBeInTheDocument();
     expect(within(row).getByRole("cell", { name: "Object detection" })).toBeInTheDocument();
     expect(within(row).getByRole("cell", { name: "24" })).toBeInTheDocument();
@@ -121,7 +121,7 @@ describe("ProjectsPage", () => {
         : progressResponse(RELEASE_ID, 0, 0),
     )));
     renderPage();
-    await screen.findByText("4 of 10 reviewed");
+    await screen.findByText("4 of 10 finished");
     const search = screen.getByRole("searchbox", { name: "Search projects" });
 
     fireEvent.change(search, { target: { value: "dhaka" } });
@@ -130,7 +130,7 @@ describe("ProjectsPage", () => {
 
     fireEvent.change(search, { target: { value: "" } });
     expect(screen.getByRole("row", { name: /Chittagong pilot/ })).toBeInTheDocument();
-    expect(screen.getByText("4 of 10 reviewed")).toBeInTheDocument();
+    expect(screen.getByText("4 of 10 finished")).toBeInTheDocument();
 
     fireEvent.change(search, { target: { value: "sylhet" } });
     expect(screen.getByRole("heading", { name: "No matching projects" })).toBeInTheDocument();
@@ -177,10 +177,10 @@ function progressRequests(fetcher: ReturnType<typeof vi.fn>) {
   return fetcher.mock.calls.filter(([input]) => String(input).endsWith("/progress"));
 }
 
-function progressResponse(versionId: string, total: number, reviewed: number) {
+function progressResponse(versionId: string, total: number, finished: number) {
   return {
     dataset_version_id: versionId,
-    images: { total },
+    images: { total, finished },
     annotations: { total: 0, decided: 0 },
     identity: {
       accepted_products: 0,
@@ -188,7 +188,7 @@ function progressResponse(versionId: string, total: number, reviewed: number) {
       unknown_products: 0,
       unassigned_products: 0,
     },
-    qa: { reviewed_images: reviewed, flagged_annotations: 0 },
+    qa: { reviewed_images: 0, flagged_annotations: 0 },
   };
 }
 

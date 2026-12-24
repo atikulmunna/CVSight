@@ -2,6 +2,8 @@ export type ProjectProgress = {
   datasetVersionId: string;
   images: {
     total: number;
+    // Reviewed, or imported with verified labels: what sign-off accepts.
+    finished: number;
   };
   annotations: {
     total: number;
@@ -14,7 +16,6 @@ export type ProjectProgress = {
     unassignedProducts: number;
   };
   qa: {
-    reviewedImages: number;
     flaggedAnnotations: number;
   };
 };
@@ -58,6 +59,7 @@ function parseProgress(value: unknown): ProjectProgress {
     datasetVersionId: uuid(data.dataset_version_id),
     images: {
       total: nonNegativeInteger(images.total),
+      finished: nonNegativeInteger(images.finished),
     },
     annotations: {
       total: nonNegativeInteger(annotations.total),
@@ -70,12 +72,11 @@ function parseProgress(value: unknown): ProjectProgress {
       unassignedProducts: nonNegativeInteger(identity.unassigned_products),
     },
     qa: {
-      reviewedImages: nonNegativeInteger(qa.reviewed_images),
       flaggedAnnotations: nonNegativeInteger(qa.flagged_annotations),
     },
   };
   if (
-    progress.qa.reviewedImages > progress.images.total ||
+    progress.images.finished > progress.images.total ||
     progress.annotations.decided > progress.annotations.total ||
     progress.identity.acceptedProducts > progress.annotations.decided ||
     progress.identity.knownProducts +
