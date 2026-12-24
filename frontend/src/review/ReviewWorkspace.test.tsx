@@ -1,9 +1,14 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useLayoutEffect, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AnnotationBox, CanvasFixture } from "../canvas/model";
-import { ReviewApiError, type ReviewQueue, type ReviewSignoff } from "./api";
+import {
+  ReviewApiError,
+  type ReviewItem,
+  type ReviewQueue,
+  type ReviewSignoff,
+} from "./api";
 import { ReviewWorkspace } from "./ReviewWorkspace";
 
 const VERSION_ID = "11111111-1111-4111-8111-111111111111";
@@ -11,6 +16,7 @@ const ANNOTATION_ID = "22222222-2222-4222-8222-222222222222";
 const IMAGE_ID = "33333333-3333-4333-8333-333333333333";
 const SKU_ID = "44444444-4444-4444-8444-444444444444";
 const OTHER_ANNOTATION_ID = "55555555-5555-4555-8555-555555555555";
+const THIRD_ANNOTATION_ID = "99999999-9999-4999-8999-999999999999";
 const OTHER_IMAGE_ID = "66666666-6666-4666-8666-666666666666";
 const DATASET_ID = "88888888-8888-4888-8888-888888888888";
 const REFERENCE_ID = "77777777-7777-4777-8777-777777777777";
@@ -42,15 +48,21 @@ vi.mock("../canvas/liveFixture", async (importOriginal) => ({
 vi.mock("../canvas/AnnotationWorkspace", () => ({
   AnnotationWorkspace: function Canvas({
     openOnAnnotationId,
+    hideBoxList,
     onSaveStateChange,
   }: {
     openOnAnnotationId?: string;
+    hideBoxList?: boolean;
     onSaveStateChange?: (status: string, flush: () => Promise<boolean>) => void;
   }) {
     const [selected, setSelected] = useState(openOnAnnotationId);
     useLayoutEffect(() => onSaveStateChange?.("saving", mocks.flush), [onSaveStateChange]);
     return (
-      <div data-testid="review-correction-canvas" data-selected={selected}>
+      <div
+        data-testid="review-correction-canvas"
+        data-selected={selected}
+        data-box-list={hideBoxList ? "hidden" : "shown"}
+      >
         <button type="button" onClick={() => setSelected("another-box")}>
           Select another box
         </button>
@@ -200,6 +212,54 @@ describe("ReviewWorkspace", () => {
     );
   });
 
+  it("tells queue items apart by crop, SKU, and place on the open photo", async () => {
+    const queue = twoItemQueue();
+    queue.items[0]!.skuName = "Queue Cola 330 ml";
+    queue.items[0]!.skuId = SKU_ID;
+    queue.items.push({
+      ...queue.items[0]!,
+      annotationId: THIRD_ANNOTATION_ID,
+      imageId: OTHER_IMAGE_ID,
+      imageName: "other-shelf.jpg",
+    });
+    mocks.loadReviewQueue.mockResolvedValueOnce(queue);
+    const second = { ...productBox(null), id: OTHER_ANNOTATION_ID, x: 50 };
+    mocks.loadLiveFixture.mockResolvedValue(fixture([second, productBox(SKU_ID)]));
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse(lineupPayload())));
+    render(<ReviewWorkspace datasetVersionId={VERSION_ID} />);
+    await screen.findByTestId("review-correction-canvas");
+
+    expect(within(queueItem(1)).getByText("Queue Cola 330 ml")).toBeInTheDocument();
+    expect(within(queueItem(1)).getByText("Row 1, #1 · review-shelf.jpg")).toBeInTheDocument();
+    expect(within(queueItem(2)).getByText("Unassigned")).toBeInTheDocument();
+    expect(within(queueItem(2)).getByText("Row 1, #2 · review-shelf.jpg")).toBeInTheDocument();
+    expect(within(queueItem(3)).getByText("other-shelf.jpg")).toBeInTheDocument();
+    const crop = queueItem(2).querySelector("img");
+    expect(crop).toHaveAttribute(
+      "src",
+      `/api/annotations/${OTHER_ANNOTATION_ID}/crop?revision=3`,
+    );
+    expect(crop).toHaveAttribute("loading", "lazy");
+  });
+
+  it("leaves the box list out until the reviewer asks for it, then keeps it", async () => {
+    mocks.loadReviewQueue.mockResolvedValueOnce(twoItemQueue());
+    render(<ReviewWorkspace datasetVersionId={VERSION_ID} />);
+    const canvas = () => screen.getByTestId("review-correction-canvas");
+    await waitFor(() => expect(canvas()).toHaveAttribute("data-box-list", "hidden"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Show box list" }));
+    expect(canvas()).toHaveAttribute("data-box-list", "shown");
+
+    fireEvent.click(queueItem(2));
+    await waitFor(() =>
+      expect(canvas()).toHaveAttribute("data-selected", OTHER_ANNOTATION_ID),
+    );
+    expect(canvas()).toHaveAttribute("data-box-list", "shown");
+    fireEvent.click(screen.getByRole("button", { name: "Hide box list" }));
+    expect(canvas()).toHaveAttribute("data-box-list", "hidden");
+  });
+
   it("keeps the open item with its own photo until the next photo has loaded", async () => {
     mocks.loadReviewQueue.mockResolvedValueOnce(twoItemQueue());
     render(<ReviewWorkspace datasetVersionId={VERSION_ID} />);
@@ -308,8 +368,7 @@ describe("ReviewWorkspace", () => {
   it("lines up every accepted box with the SKU next to its reference photo", async () => {
     const fetcher = vi.fn(async () => jsonResponse(lineupPayload()));
     vi.stubGlobal("fetch", fetcher);
-    mocks.loadReviewQueue.mockResolvedValueOnce(openQueue());
-    mocks.loadLiveFixture.mockResolvedValue(fixture([productBox(SKU_ID)]));
+    mocks.loadReviewQueue.mockResolvedValueOnce(openQueue({ skuId: SKU_ID }));
     render(<ReviewWorkspace datasetVersionId={VERSION_ID} />);
 
     expect(await screen.findByText("Lineup Cola 330 ml")).toBeInTheDocument();
@@ -337,8 +396,7 @@ describe("ReviewWorkspace", () => {
     const onlyThisBox = { ...lineupPayload(), truncated: false };
     onlyThisBox.items = [onlyThisBox.items[0]!];
     vi.stubGlobal("fetch", vi.fn(async () => jsonResponse(onlyThisBox)));
-    mocks.loadReviewQueue.mockResolvedValueOnce(openQueue());
-    mocks.loadLiveFixture.mockResolvedValue(fixture([productBox(SKU_ID)]));
+    mocks.loadReviewQueue.mockResolvedValueOnce(openQueue({ skuId: SKU_ID }));
     render(<ReviewWorkspace datasetVersionId={VERSION_ID} />);
 
     expect(
@@ -353,8 +411,7 @@ describe("ReviewWorkspace", () => {
       "fetch",
       vi.fn(async () => jsonResponse({ detail: { code: "review_service_unavailable" } }, 503)),
     );
-    mocks.loadReviewQueue.mockResolvedValueOnce(openQueue());
-    mocks.loadLiveFixture.mockResolvedValue(fixture([productBox(SKU_ID)]));
+    mocks.loadReviewQueue.mockResolvedValueOnce(openQueue({ skuId: SKU_ID }));
     render(<ReviewWorkspace datasetVersionId={VERSION_ID} />);
 
     expect(
@@ -365,14 +422,13 @@ describe("ReviewWorkspace", () => {
   });
 
   it.each([
-    ["an unassigned product", productBox(null)],
-    ["the Unknown placeholder SKU", productBox(UNKNOWN_SKU_ID)],
-    ["a gap", { ...productBox(null), classType: "gap" as const }],
-  ])("shows no lineup for %s", async (_label, box) => {
+    ["an unassigned product", {}],
+    ["the Unknown placeholder SKU", { skuId: UNKNOWN_SKU_ID, skuName: "Unknown / Other" }],
+    ["a gap", { classType: "gap" as const }],
+  ])("shows no lineup for %s", async (_label, item) => {
     const fetcher = vi.fn();
     vi.stubGlobal("fetch", fetcher);
-    mocks.loadReviewQueue.mockResolvedValueOnce(openQueue());
-    mocks.loadLiveFixture.mockResolvedValue(fixture([box]));
+    mocks.loadReviewQueue.mockResolvedValueOnce(openQueue(item));
     render(<ReviewWorkspace datasetVersionId={VERSION_ID} />);
 
     expect(await screen.findByTestId("review-correction-canvas")).toBeInTheDocument();
@@ -447,7 +503,7 @@ function productBox(skuId: string | null): AnnotationBox {
   };
 }
 
-function openQueue(): ReviewQueue {
+function openQueue(item: Partial<ReviewItem> = {}): ReviewQueue {
   return {
     datasetVersionId: VERSION_ID,
     status: "open",
@@ -465,6 +521,9 @@ function openQueue(): ReviewQueue {
         imageId: IMAGE_ID,
         imageName: "review-shelf.jpg",
         imageUrl: `/api/images/${IMAGE_ID}/media/canonical`,
+        classType: "product",
+        skuId: null,
+        skuName: null,
         riskScore: 160,
         resolved: false,
         riskReasons: [
@@ -481,6 +540,7 @@ function openQueue(): ReviewQueue {
             blocking: true,
           },
         ],
+        ...item,
       },
     ],
   };
@@ -505,7 +565,7 @@ function unfinishedPhotos(count: number, imageCount: number) {
 }
 
 function queueItem(rank: number): HTMLElement {
-  return screen.getByRole("button", { name: new RegExp(`^${rank}\\s*review-shelf`) });
+  return screen.getByRole("button", { name: new RegExp(`^${rank}\\D.*Risk score`) });
 }
 
 function clearQueue(): ReviewQueue {

@@ -13,9 +13,31 @@ const VERSION_ID = "11111111-1111-4111-8111-111111111111";
 const ANNOTATION_ID = "22222222-2222-4222-8222-222222222222";
 const IMAGE_ID = "33333333-3333-4333-8333-333333333333";
 const SKU_ID = "44444444-4444-4444-8444-444444444444";
+const UNKNOWN_SKU_ID = "00000000-0000-0000-0000-000000000001";
 const REFERENCE_ID = "77777777-7777-4777-8777-777777777777";
 
 describe("review API", () => {
+  it.each([
+    [UNKNOWN_SKU_ID, "Unknown / Other"],
+    [null, null],
+  ])("reads a queue item with SKU %s", async (skuId, skuName) => {
+    const payload = queuePayload();
+    const items = [{ ...payload.items[0], sku_id: skuId, sku_name: skuName }];
+
+    const queue = await loadReviewQueue(VERSION_ID, async () => response({ ...payload, items }));
+
+    expect(queue.items[0]).toMatchObject({ skuId, skuName });
+  });
+
+  it("refuses a queue item of an unknown class", async () => {
+    const payload = queuePayload();
+    const items = [{ ...payload.items[0], class_type: "shelf" }];
+
+    await expect(
+      loadReviewQueue(VERSION_ID, async () => response({ ...payload, items })),
+    ).rejects.toMatchObject({ code: "invalid_response" });
+  });
+
   it("parses visible risk reasons and submits revision-safe decisions", async () => {
     const fetcher = vi.fn(async () => response(queuePayload()));
     const queue = await loadReviewQueue(VERSION_ID, fetcher);
@@ -24,6 +46,11 @@ describe("review API", () => {
       "hard_pair_confusion",
       "propagated_origin",
     ]);
+    expect(queue.items[0]).toMatchObject({
+      classType: "product",
+      skuId: SKU_ID,
+      skuName: "Lineup Cola 330 ml",
+    });
     expect(queue.unresolvedCount).toBe(1);
     expect(queue).toMatchObject({
       imageCount: 5,
@@ -199,6 +226,9 @@ function queuePayload() {
         image_id: IMAGE_ID,
         image_name: "review-shelf.jpg",
         image_url: `/api/images/${IMAGE_ID}/media/canonical`,
+        class_type: "product",
+        sku_id: SKU_ID,
+        sku_name: "Lineup Cola 330 ml",
         risk_score: 160,
         resolved: false,
         risk_reasons: [

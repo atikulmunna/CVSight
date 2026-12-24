@@ -189,6 +189,10 @@ def test_risk_queue_decisions_flags_and_signoff(
         str(review_target["propagated_annotation_id"]),
         str(review_target["unknown_annotation_id"]),
     ]
+    assert [(item["sku_id"], item["sku_name"]) for item in body["items"]] == [
+        (str(review_target["first_sku_id"]), "Review SKU One"),
+        (None, None),
+    ]
     assert [reason["code"] for reason in body["items"][0]["risk_reasons"]] == [
         "hard_pair_confusion",
         "consistency_conflict",
@@ -586,6 +590,7 @@ def test_risk_lookups_handle_more_boxes_than_postgresql_has_parameters(
             "revision": 1,
             "image_id": uuid4(),
             "original_filename": "shelf.png",
+            "sku_name": None,
             "sku_is_unknown": None,
         }
         for _ in range(box_count)

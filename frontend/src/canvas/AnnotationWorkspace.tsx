@@ -89,6 +89,8 @@ type AnnotationWorkspaceProps = {
   // The saved annotation to open on. When it is not on the photo nothing is selected,
   // so a decision never lands on a different box.
   openOnAnnotationId?: string;
+  // Gives the photo the room of the box list.
+  hideBoxList?: boolean;
   onAnnotationsChange?: (annotations: AnnotationBox[]) => void;
   onSaveStateChange?: (
     status: SaveStatus,
@@ -109,6 +111,7 @@ export function AnnotationWorkspace({
   mode = "verify",
   purpose = "annotation",
   openOnAnnotationId,
+  hideBoxList,
   onAnnotationsChange,
   onSaveStateChange,
   measuring = false,
@@ -333,7 +336,8 @@ export function AnnotationWorkspace({
     handleResize();
     window.addEventListener("resize", handleResize);
     return () => window.removeEventListener("resize", handleResize);
-  }, [fitView]);
+    // The box list takes its room from the canvas.
+  }, [fitView, hideBoxList]);
 
   // The whole photo shows when it opens, and panning to its first box would push it off
   // center. Boxes picked later, or asked for, are moved clear of the edges and the tools.
@@ -740,26 +744,28 @@ export function AnnotationWorkspace({
 
   return (
     <main className="annotation-workspace">
-      <BoxList
-        title={isGapReview ? "Visible gaps" : mode === "assign" ? "Verified products" : "Facings"}
-        boxes={orderedAnnotations}
-        positions={positions}
-        totalCount={activeAnnotations.length}
-        selectedIds={selection.ids}
-        focusedId={selectedBox?.id ?? null}
-        onSelect={selectAnnotation}
-        order={reviewOrder}
-        onOrderChange={mode === "verify" ? setReviewOrder : undefined}
-        acceptConfident={
-          mode === "verify"
-            ? {
-                count: confidentProposals.length,
-                threshold: CONFIDENT_PROPOSAL,
-                onAccept: () => editBoxes(confidentProposals, "accept", acceptBox),
-              }
-            : undefined
-        }
-      />
+      {!hideBoxList && (
+        <BoxList
+          title={isGapReview ? "Visible gaps" : mode === "assign" ? "Verified products" : "Facings"}
+          boxes={orderedAnnotations}
+          positions={positions}
+          totalCount={activeAnnotations.length}
+          selectedIds={selection.ids}
+          focusedId={selectedBox?.id ?? null}
+          onSelect={selectAnnotation}
+          order={reviewOrder}
+          onOrderChange={mode === "verify" ? setReviewOrder : undefined}
+          acceptConfident={
+            mode === "verify"
+              ? {
+                  count: confidentProposals.length,
+                  threshold: CONFIDENT_PROPOSAL,
+                  onAccept: () => editBoxes(confidentProposals, "accept", acceptBox),
+                }
+              : undefined
+          }
+        />
+      )}
 
       <section className={`canvas-column${isGapReview ? "" : " has-row-strip"}`}>
         <CanvasNotes
