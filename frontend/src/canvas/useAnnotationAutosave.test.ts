@@ -225,6 +225,74 @@ describe("useAnnotationAutosave", () => {
     expect([server.box("box-1").x, server.box("box-2").x]).toEqual([30, 40]);
   });
 
+  it("tells whether every edit reached the server", async () => {
+    const { result } = openPhoto();
+    const flush = async () => {
+      let saved: boolean | undefined;
+      await act(async () => {
+        saved = await result.current.flush();
+      });
+      return saved;
+    };
+    expect(await flush()).toBe(true);
+
+    act(() => moveTo(result.current, "box-1", 30));
+    server.failure = 500;
+    expect(await flush()).toBe(false);
+    server.failure = null;
+    expect(await flush()).toBe(true);
+
+    act(() => name(result.current, "box-1", MERGED_SKU));
+    expect(await flush()).toBe(false);
+  });
+
+  it("waits for a save that is already running", async () => {
+    const { result } = openPhoto();
+    const release = server.hold();
+    act(() => moveTo(result.current, "box-1", 30));
+    act(() => void result.current.flush());
+    act(() => moveTo(result.current, "box-2", 40));
+
+    let saved: boolean | undefined;
+    const waiting = act(async () => {
+      saved = await result.current.flush();
+    });
+    expect(saved).toBeUndefined();
+    release();
+    await waiting;
+
+    expect(saved).toBe(true);
+    expect(server.requests).toHaveLength(2);
+    expect([server.box("box-1").x, server.box("box-2").x]).toEqual([30, 40]);
+  });
+
+  it("warns before the page closes while edits are unsaved", async () => {
+    const { result, unmount } = openPhoto();
+    const warns = () => {
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect(warns()).toBe(false);
+
+    act(() => moveTo(result.current, "box-1", 30));
+    expect(warns()).toBe(true);
+    // Reloading is how the user signs in again, and the draft survives it.
+    server.failure = 401;
+    await act(() => result.current.flush());
+    expect(warns()).toBe(false);
+    server.failure = 500;
+    await act(() => result.current.flush());
+    expect(warns()).toBe(true);
+
+    server.failure = null;
+    await act(() => result.current.flush());
+    expect(warns()).toBe(false);
+    act(() => moveTo(result.current, "box-1", 35));
+    unmount();
+    expect(warns()).toBe(false);
+  });
+
   it("tries refused changes again after a reload without blocking other edits", async () => {
     const first = openPhoto();
     act(() => name(first.result.current, "box-1", MERGED_SKU));
@@ -343,18 +411,27 @@ function savedBox(id: string) {
 // and a refused edit that was retried without end would hang these tests.
 function fakeServer() {
   const boxes = new Map(["box-1", "box-2"].map((id) => [id, savedBox(id)]));
+  let held = Promise.resolve();
   const state = {
     failure: null as number | null,
+    // Makes every answer wait until the returned function is called.
+    hold: () => {
+      let release = () => {};
+      held = new Promise((resolve) => {
+        release = resolve;
+      });
+      return release;
+    },
     photoWidth: 1_000,
     activeSkus: new Set([ACTIVE_SKU]),
     requests: [] as string[],
     box: (id: string) => boxes.get(id)!,
-    fetch: vi.fn((url: string, init?: RequestInit) => {
+    fetch: vi.fn(async (url: string, init?: RequestInit) => {
       state.requests.push(`${init?.method ?? "GET"} ${url}`);
-      if (state.failure !== null) {
-        return Promise.resolve(reply(state.failure, null));
-      }
-      return Promise.resolve(save(url, JSON.parse(String(init?.body))));
+      await held;
+      return state.failure === null
+        ? save(url, JSON.parse(String(init?.body)))
+        : reply(state.failure, null);
     }),
   };
 

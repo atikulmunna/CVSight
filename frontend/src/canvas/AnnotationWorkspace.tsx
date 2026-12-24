@@ -85,7 +85,8 @@ type AnnotationWorkspaceProps = {
   onAnnotationsChange?: (annotations: AnnotationBox[]) => void;
   onSaveStateChange?: (
     status: SaveStatus,
-    flush: () => Promise<void>,
+    // Resolves to whether the server has every edit.
+    flush: () => Promise<boolean>,
   ) => void;
   // Shows the canvas performance check, a tool for measuring the canvas itself.
   measuring?: boolean;

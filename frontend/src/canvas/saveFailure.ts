@@ -1,6 +1,8 @@
 import { AnnotationSaveError } from "./annotationApi";
 import type { SaveStatus } from "./useAnnotationAutosave";
 
+export const PHOTO_STAYS_OPEN = "Changes could not be saved, so this photo stays open.";
+
 const REFUSAL_REASONS: Record<string, string> = {
   invalid_sku: "This SKU cannot be used here. Pick another one.",
   invalid_geometry: "The box does not fit inside the photo.",

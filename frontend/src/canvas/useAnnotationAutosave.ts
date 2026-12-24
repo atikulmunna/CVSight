@@ -80,7 +80,8 @@ export function useAnnotationAutosave(fixture: CanvasFixture) {
   const refusedRef = useRef<RefusedEdit[]>([]);
   // The server's copy of each box saved since the photo was loaded.
   const savedRef = useRef(new Map<string, AnnotationBox>());
-  const savingRef = useRef(false);
+  // The save in progress, or null while none is running.
+  const savingRef = useRef<Promise<void> | null>(null);
   const historyRef = useRef<EditHistory>(EMPTY_HISTORY);
   // Collects the changes of the user action in progress, or null outside one.
   const actionRef = useRef<BoxChange[] | null>(null);
@@ -195,7 +196,7 @@ export function useAnnotationAutosave(fixture: CanvasFixture) {
       const last = queue.at(-1);
       // While saving, the first queued edit is in flight and leaves the queue when its
       // response arrives, so a newer edit folded into it would be lost.
-      const lastInFlight = savingRef.current && queue.length === 1;
+      const lastInFlight = savingRef.current !== null && queue.length === 1;
       const wasRefused = refusedRef.current.some((item) => item.box.id === box.id);
       // Undoing the deletion of a refused new box: the server never had it.
       const wasNeverSent =
@@ -347,11 +348,7 @@ export function useAnnotationAutosave(fixture: CanvasFixture) {
     [savedCopy],
   );
 
-  const flush = useCallback(async () => {
-    if (savingRef.current || conflict || pendingRef.current.length === 0) {
-      return;
-    }
-    savingRef.current = true;
+  const saveQueue = useCallback(async () => {
     setStatus("saving");
     setMessage("Saving changes");
     try {
@@ -427,10 +424,20 @@ export function useAnnotationAutosave(fixture: CanvasFixture) {
         return;
       }
       showFailure(error);
-    } finally {
-      savingRef.current = false;
     }
-  }, [conflict, handleRefusal, remember, settle, showFailure, store]);
+  }, [handleRefusal, remember, settle, showFailure, store]);
+
+  // Saves every waiting edit, or waits for the save already running. Resolves to whether
+  // the server now has every edit.
+  const flush = useCallback(async (): Promise<boolean> => {
+    if (!savingRef.current && !conflict && pendingRef.current.length > 0) {
+      savingRef.current = saveQueue().finally(() => {
+        savingRef.current = null;
+      });
+    }
+    await savingRef.current;
+    return pendingRef.current.length === 0 && refusedRef.current.length === 0;
+  }, [conflict, saveQueue]);
 
   const retryRefused = useCallback(
     (id: string) => {
@@ -534,6 +541,18 @@ export function useAnnotationAutosave(fixture: CanvasFixture) {
     window.addEventListener("online", retry);
     return () => window.removeEventListener("online", retry);
   }, [conflict, flush]);
+
+  // Asks before the page closes with unsaved edits. After an ended session a reload is
+  // how to sign in again, so it goes ahead; the draft keeps the edits.
+  const warnsOnClose = status !== "saved" && status !== "signed out";
+  useEffect(() => {
+    if (!warnsOnClose) {
+      return;
+    }
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [warnsOnClose]);
 
   return {
     annotations,

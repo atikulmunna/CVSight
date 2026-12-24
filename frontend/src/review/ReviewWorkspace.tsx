@@ -1,8 +1,10 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { AnnotationWorkspace } from "../canvas/AnnotationWorkspace";
 import { isUuid, loadLiveFixture } from "../canvas/liveFixture";
 import type { CanvasFixture } from "../canvas/model";
+import { PHOTO_STAYS_OPEN } from "../canvas/saveFailure";
+import type { SaveStatus } from "../canvas/useAnnotationAutosave";
 import {
   loadReviewQueue,
   ReviewApiError,
@@ -18,9 +20,15 @@ type ReviewWorkspaceProps = {
   datasetVersionId: string | null;
   // Links the unfinished photos to their project; a bare version URL has none.
   datasetId?: string | null;
+  // Hands the app a way to save the canvas edits before it leaves the review.
+  onSaveReady?: (save: () => Promise<boolean>) => void;
 };
 
-export function ReviewWorkspace({ datasetVersionId, datasetId = null }: ReviewWorkspaceProps) {
+export function ReviewWorkspace({
+  datasetVersionId,
+  datasetId = null,
+  onSaveReady,
+}: ReviewWorkspaceProps) {
   const [queue, setQueue] = useState<ReviewQueue | null>(null);
   const [selected, setSelected] = useState<ReviewItem | null>(null);
   const [fixture, setFixture] = useState<CanvasFixture | null>(null);
@@ -28,6 +36,36 @@ export function ReviewWorkspace({ datasetVersionId, datasetId = null }: ReviewWo
   const [openCount, setOpenCount] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const flushRef = useRef<(() => Promise<boolean>) | null>(null);
+
+  const handleSaveStateChange = useCallback(
+    (status: SaveStatus, flush: () => Promise<boolean>) => {
+      flushRef.current = flush;
+      if (status === "saved") {
+        setError((current) => (current === PHOTO_STAYS_OPEN ? null : current));
+      }
+    },
+    [],
+  );
+
+  const saveEdits = useCallback(async (): Promise<boolean> => {
+    const saved = (await flushRef.current?.()) ?? true;
+    if (!saved) {
+      setError(PHOTO_STAYS_OPEN);
+    }
+    return saved;
+  }, []);
+
+  useEffect(() => onSaveReady?.(saveEdits), [onSaveReady, saveEdits]);
+
+  // Every action here replaces the canvas or judges what is saved, so edits go first.
+  async function afterSaving(action: () => Promise<void>) {
+    setBusy(true);
+    if (await saveEdits()) {
+      await action();
+    }
+    setBusy(false);
+  }
 
   // The item and its photo change together, so the canvas never shows one with the other.
   async function openItem(item: ReviewItem | null) {
@@ -44,7 +82,6 @@ export function ReviewWorkspace({ datasetVersionId, datasetId = null }: ReviewWo
       return;
     }
     try {
-      setBusy(true);
       const loaded = await loadReviewQueue(datasetVersionId);
       setQueue(loaded);
       setError(null);
@@ -55,8 +92,6 @@ export function ReviewWorkspace({ datasetVersionId, datasetId = null }: ReviewWo
       await openItem(next);
     } catch (requestError) {
       setError(reviewErrorMessage(requestError));
-    } finally {
-      setBusy(false);
     }
   }
 
@@ -90,13 +125,10 @@ export function ReviewWorkspace({ datasetVersionId, datasetId = null }: ReviewWo
 
   async function selectItem(item: ReviewItem) {
     try {
-      setBusy(true);
       await openItem(item);
       setError(null);
     } catch {
       setError("Review image unavailable");
-    } finally {
-      setBusy(false);
     }
   }
 
@@ -105,12 +137,10 @@ export function ReviewWorkspace({ datasetVersionId, datasetId = null }: ReviewWo
       return;
     }
     try {
-      setBusy(true);
       await submitReviewDecision(datasetVersionId, selected, decision);
       await refreshQueue(null);
     } catch {
       setError("Review item changed. Refresh and try again.");
-      setBusy(false);
     }
   }
 
@@ -119,7 +149,6 @@ export function ReviewWorkspace({ datasetVersionId, datasetId = null }: ReviewWo
       return;
     }
     try {
-      setBusy(true);
       await signOffReview(datasetVersionId, leftOutImageCount);
       await refreshQueue();
     } catch (requestError) {
@@ -151,13 +180,13 @@ export function ReviewWorkspace({ datasetVersionId, datasetId = null }: ReviewWo
           revision.
         </p>
         <div className="review-toolbar">
-          <button type="button" onClick={() => void refreshQueue()} disabled={busy}>
+          <button type="button" onClick={() => void afterSaving(refreshQueue)} disabled={busy}>
             Refresh queue
           </button>
           <button
             type="button"
             className="primary-action"
-            onClick={() => void signOff()}
+            onClick={() => void afterSaving(signOff)}
             disabled={busy || !readyForSignOff(queue)}
           >
             {queue?.status === "signed" ? "Snapshot signed" : "Sign off snapshot"}
@@ -171,7 +200,7 @@ export function ReviewWorkspace({ datasetVersionId, datasetId = null }: ReviewWo
             queue={queue}
             datasetId={datasetId}
             busy={busy}
-            onLeaveOut={() => void signOff(queue.unfinishedImageCount)}
+            onLeaveOut={() => void afterSaving(() => signOff(queue.unfinishedImageCount))}
           />
         )}
         <div className="review-list">
@@ -180,7 +209,7 @@ export function ReviewWorkspace({ datasetVersionId, datasetId = null }: ReviewWo
               type="button"
               className={`review-item ${selected?.annotationId === item.annotationId ? "is-selected" : ""}`}
               key={item.annotationId}
-              onClick={() => void selectItem(item)}
+              onClick={() => void afterSaving(() => selectItem(item))}
               disabled={busy}
             >
               <span className="review-rank">{index + 1}</span>
@@ -203,13 +232,13 @@ export function ReviewWorkspace({ datasetVersionId, datasetId = null }: ReviewWo
         </div>
         {selected && (
           <div className="review-actions">
-            <button type="button" onClick={() => void decide("flag")} disabled={busy}>
+            <button type="button" onClick={() => void afterSaving(() => decide("flag"))} disabled={busy}>
               Flag
             </button>
             <button
               type="button"
               className="primary-action"
-              onClick={() => void decide("approve")}
+              onClick={() => void afterSaving(() => decide("approve"))}
               disabled={busy}
             >
               Approve revision
@@ -231,6 +260,7 @@ export function ReviewWorkspace({ datasetVersionId, datasetId = null }: ReviewWo
             fixture={fixture}
             mode="verify"
             openOnAnnotationId={selected?.annotationId}
+            onSaveStateChange={handleSaveStateChange}
             key={openCount}
           />
         ) : (

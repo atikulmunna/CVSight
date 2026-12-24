@@ -2343,7 +2343,6 @@ code {
 
 .image-review-error {
   flex-basis: 100%;
-  color: var(--danger);
 }
 
 .brand-block,
@@ -5849,6 +5848,10 @@ kbd {
 .gap-review-navigation-actions span,
 .image-review-bar p {
   color: var(--ws-text-2);
+}
+
+.image-review-bar .image-review-error {
+  color: var(--magenta-text);
 }
 
 /* Selection and decisions */

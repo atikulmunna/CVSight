@@ -7,6 +7,7 @@ import type { SamStatus } from "./canvas/smartBoxApi";
 import { useSamStatus } from "./canvas/useSamStatus";
 import { DEMO_FIXTURE } from "./canvas/demoFixture";
 import { loadLiveFixture } from "./canvas/liveFixture";
+import { PHOTO_STAYS_OPEN } from "./canvas/saveFailure";
 import { PropagationWorkspace } from "./canvas/PropagationWorkspace";
 import {
   parseCanvasFixture,
@@ -36,6 +37,10 @@ type HealthResponse = {
   status: "ok";
   service: "shelfsight-api";
 };
+
+function editsPhoto(workspace: Workspace): workspace is "verify" | "assign" {
+  return workspace === "verify" || workspace === "assign";
+}
 
 function isHealthResponse(value: unknown): value is HealthResponse {
   if (!value || typeof value !== "object") {
@@ -87,7 +92,8 @@ export default function App({
   const [neighbors, setNeighbors] = useState<ImageNeighbors | null>(null);
   const [saveStatus, setSaveStatus] =
     useState<SaveStatus>("saved");
-  const flushRef = useRef<(() => Promise<void>) | null>(null);
+  // Saves the open photo's edits and tells whether the server has them all.
+  const flushRef = useRef<(() => Promise<boolean>) | null>(null);
   const datasetVersionId = useMemo(() => {
     if (routedDatasetVersionId !== undefined) {
       return routedDatasetVersionId;
@@ -207,27 +213,59 @@ export default function App({
     return () => controller.abort();
   }, [routedImageId]);
 
-  function changeWorkspace(nextWorkspace: Workspace) {
-    setWorkspace(nextWorkspace);
-    onWorkspaceChange?.(nextWorkspace);
+  async function saveEdits(): Promise<boolean> {
+    setReviewBusy(true);
+    const saved = (await flushRef.current?.()) ?? true;
+    setReviewBusy(false);
+    if (!saved) {
+      setReviewError(PHOTO_STAYS_OPEN);
+    }
+    return saved;
+  }
+
+  async function leavePhoto(leave: () => void) {
+    if (!flushRef.current || (await saveEdits())) {
+      leave();
+    }
+  }
+
+  async function changeWorkspace(nextWorkspace: Workspace) {
+    const open = () => {
+      setWorkspace(nextWorkspace);
+      onWorkspaceChange?.(nextWorkspace);
+    };
+    if (!editsPhoto(workspace) || !editsPhoto(nextWorkspace)) {
+      await leavePhoto(open);
+      return;
+    }
+    // The photo stays open and its draft moves along, so unsaved edits do not stop this.
+    // A running save has to end first, or the next workspace would send its edit again.
+    await flushRef.current?.();
+    open();
   }
 
   const handleAnnotationsChange = useCallback((annotations: AnnotationBox[]) => {
     setLiveAnnotations(annotations);
   }, []);
   const handleSaveStateChange = useCallback(
-    (status: SaveStatus, flush: () => Promise<void>) => {
+    (status: SaveStatus, flush: () => Promise<boolean>) => {
       setSaveStatus(status);
       if (status === "saving") {
         setImageReviewed(false);
+      }
+      if (status === "saved") {
+        setReviewError((error) => (error === PHOTO_STAYS_OPEN ? null : error));
       }
       flushRef.current = flush;
     },
     [],
   );
+  const handleReviewSaveReady = useCallback((save: () => Promise<boolean>) => {
+    flushRef.current = save;
+  }, []);
 
   async function selectGapReviewImage(index: number) {
-    if (!gapReview || index < 0 || index >= gapReview.items.length) {
+    if (!gapReview || index < 0 || index >= gapReview.items.length || !(await saveEdits())) {
       return;
     }
     try {
@@ -283,25 +321,16 @@ export default function App({
     return () => controller.abort();
   }, [canNavigate, datasetId, datasetVersionId, routedImageId]);
 
-  async function openNeighbor(imageId: string) {
-    try {
-      setReviewBusy(true);
-      await flushRef.current?.();
-      onOpenImage?.(imageId);
-    } catch {
-      setReviewError("Changes could not be saved, so this photo stays open.");
-    } finally {
-      setReviewBusy(false);
-    }
+  function openNeighbor(imageId: string) {
+    void leavePhoto(() => onOpenImage?.(imageId));
   }
 
   async function markCurrentImageReviewed(thenNext = false) {
-    if (!reviewImageId) {
+    if (!reviewImageId || !(await saveEdits())) {
       return;
     }
     try {
       setReviewBusy(true);
-      await flushRef.current?.();
       await markImageReviewed(reviewImageId);
       setImageReviewed(true);
       setReviewError(null);
@@ -364,7 +393,11 @@ export default function App({
             </span>
           </a>
           {onExitWorkspace ? (
-            <button className="project-path project-path-button" type="button" onClick={onExitWorkspace}>
+            <button
+              className="project-path project-path-button"
+              type="button"
+              onClick={() => void leavePhoto(onExitWorkspace)}
+            >
               {projectLabel ?? "Project"}
               {routedImageId
                 ? ` / ${fixture.name.toLowerCase().replaceAll(" ", "-")}`
@@ -386,42 +419,42 @@ export default function App({
           {allowedWorkspaces.includes("verify") && <button
             type="button"
             className={workspace === "verify" ? "is-active" : ""}
-            onClick={() => changeWorkspace("verify")}
+            onClick={() => void changeWorkspace("verify")}
           >
             Verify boxes
           </button>}
           {allowedWorkspaces.includes("assign") && <button
             type="button"
             className={workspace === "assign" ? "is-active" : ""}
-            onClick={() => changeWorkspace("assign")}
+            onClick={() => void changeWorkspace("assign")}
           >
             Assign SKUs
           </button>}
           {allowedWorkspaces.includes("propagate") && <button
             type="button"
             className={workspace === "propagate" ? "is-active" : ""}
-            onClick={() => changeWorkspace("propagate")}
+            onClick={() => void changeWorkspace("propagate")}
           >
             Propagate
           </button>}
           {allowedWorkspaces.includes("review") && <button
             type="button"
             className={workspace === "review" ? "is-active" : ""}
-            onClick={() => changeWorkspace("review")}
+            onClick={() => void changeWorkspace("review")}
           >
             Review QA
           </button>}
           {allowedWorkspaces.includes("catalog") && <button
             type="button"
             className={workspace === "catalog" ? "is-active" : ""}
-            onClick={() => changeWorkspace("catalog")}
+            onClick={() => void changeWorkspace("catalog")}
           >
             SKU catalog
           </button>}
           {allowedWorkspaces.includes("analytics") && <button
             type="button"
             className={workspace === "analytics" ? "is-active" : ""}
-            onClick={() => changeWorkspace("analytics")}
+            onClick={() => void changeWorkspace("analytics")}
           >
             Analytics
           </button>}
@@ -478,13 +511,13 @@ export default function App({
             <span>Catalog management</span>
           )}
           {onLogout && (
-            <button className="logout-button" type="button" onClick={() => void onLogout()}>
+            <button className="logout-button" type="button" onClick={() => void leavePhoto(() => void onLogout())}>
               Sign out
             </button>
           )}
         </div>
       </header>
-      {gapReview && (workspace === "verify" || workspace === "assign") && (
+      {gapReview && editsPhoto(workspace) && (
         <GapReviewNavigator
           manifest={gapReview}
           index={gapReviewIndex}
@@ -497,7 +530,7 @@ export default function App({
           onMarkReviewed={() => void markCurrentImageReviewed()}
         />
       )}
-      {!gapReview && reviewImageLoaded && (workspace === "verify" || workspace === "assign") && (
+      {!gapReview && reviewImageLoaded && editsPhoto(workspace) && (
         <ImageReviewBar
           busy={reviewBusy}
           reviewed={imageReviewed}
@@ -506,13 +539,13 @@ export default function App({
           error={reviewError}
           place={neighbors}
           onPrevious={
-            neighbors?.previousId ? () => void openNeighbor(neighbors.previousId!) : undefined
+            neighbors?.previousId ? () => openNeighbor(neighbors.previousId!) : undefined
           }
-          onNext={neighbors?.nextId ? () => void openNeighbor(neighbors.nextId!) : undefined}
+          onNext={neighbors?.nextId ? () => openNeighbor(neighbors.nextId!) : undefined}
           onMarkReviewed={() => void markCurrentImageReviewed(true)}
         />
       )}
-      {workspace === "verify" || workspace === "assign" ? (
+      {editsPhoto(workspace) ? (
         <AnnotationWorkspace
           fixture={fixture}
           mode={workspace}
@@ -529,7 +562,11 @@ export default function App({
           onAnnotationsChange={handleAnnotationsChange}
         />
       ) : workspace === "review" ? (
-        <ReviewWorkspace datasetVersionId={datasetVersionId} datasetId={datasetId} />
+        <ReviewWorkspace
+          datasetVersionId={datasetVersionId}
+          datasetId={datasetId}
+          onSaveReady={handleReviewSaveReady}
+        />
       ) : workspace === "analytics" ? (
         <AnalyticsWorkspace datasetVersionId={datasetVersionId} />
       ) : (

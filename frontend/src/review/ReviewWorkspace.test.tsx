@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AnnotationBox, CanvasFixture } from "../canvas/model";
@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   submitReviewDecision: vi.fn(),
   signOffReview: vi.fn(),
   loadLiveFixture: vi.fn(),
+  flush: vi.fn(),
 }));
 
 vi.mock("./api", async (importOriginal) => {
@@ -41,14 +42,20 @@ vi.mock("../canvas/liveFixture", async (importOriginal) => ({
 vi.mock("../canvas/AnnotationWorkspace", () => ({
   AnnotationWorkspace: function Canvas({
     openOnAnnotationId,
+    onSaveStateChange,
   }: {
     openOnAnnotationId?: string;
+    onSaveStateChange?: (status: string, flush: () => Promise<boolean>) => void;
   }) {
     const [selected, setSelected] = useState(openOnAnnotationId);
+    useEffect(() => onSaveStateChange?.("saving", mocks.flush), [onSaveStateChange]);
     return (
       <div data-testid="review-correction-canvas" data-selected={selected}>
         <button type="button" onClick={() => setSelected("another-box")}>
           Select another box
+        </button>
+        <button type="button" onClick={() => onSaveStateChange?.("saved", mocks.flush)}>
+          Finish saving
         </button>
       </div>
     );
@@ -61,6 +68,7 @@ describe("ReviewWorkspace", () => {
     mocks.loadLiveFixture.mockResolvedValue(fixture());
     mocks.submitReviewDecision.mockResolvedValue(undefined);
     mocks.signOffReview.mockResolvedValue(signoff());
+    mocks.flush.mockResolvedValue(true);
   });
 
   afterEach(() => {
@@ -217,6 +225,68 @@ describe("ReviewWorkspace", () => {
       "data-selected",
       OTHER_ANNOTATION_ID,
     );
+  });
+
+  it("does nothing else while canvas edits cannot be saved", async () => {
+    mocks.loadReviewQueue.mockResolvedValue(twoItemQueue());
+    mocks.flush.mockResolvedValue(false);
+    render(<ReviewWorkspace datasetVersionId={VERSION_ID} />);
+    await screen.findByTestId("review-correction-canvas");
+    const message = "Changes could not be saved, so this photo stays open.";
+
+    const buttons = [
+      queueItem(2),
+      ...["Approve revision", "Flag", "Refresh queue"].map((name) =>
+        screen.getByRole("button", { name }),
+      ),
+    ];
+    for (const button of buttons) {
+      fireEvent.click(button);
+      expect(await screen.findByText(message)).toBeInTheDocument();
+      await waitFor(() => expect(button).toBeEnabled());
+    }
+    expect(mocks.submitReviewDecision).not.toHaveBeenCalled();
+    expect(mocks.loadReviewQueue).toHaveBeenCalledTimes(1);
+    expect(mocks.loadLiveFixture).toHaveBeenCalledTimes(1);
+    expect(queueItem(1)).toHaveClass("is-selected");
+
+    fireEvent.click(screen.getByRole("button", { name: "Finish saving" }));
+    expect(screen.queryByText(message)).not.toBeInTheDocument();
+  });
+
+  it("saves canvas edits before it sends a decision", async () => {
+    mocks.loadReviewQueue.mockResolvedValue(twoItemQueue());
+    let finishSaving: (saved: boolean) => void = () => {};
+    mocks.flush.mockReturnValueOnce(
+      new Promise<boolean>((resolve) => {
+        finishSaving = resolve;
+      }),
+    );
+    render(<ReviewWorkspace datasetVersionId={VERSION_ID} />);
+    await screen.findByTestId("review-correction-canvas");
+
+    fireEvent.click(screen.getByRole("button", { name: "Approve revision" }));
+    await act(async () => {});
+    expect(mocks.submitReviewDecision).not.toHaveBeenCalled();
+
+    await act(async () => finishSaving(true));
+    expect(mocks.submitReviewDecision).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets the app save canvas edits before it leaves the review", async () => {
+    mocks.loadReviewQueue.mockResolvedValue(openQueue());
+    mocks.flush.mockResolvedValue(false);
+    const onSaveReady = vi.fn();
+    render(<ReviewWorkspace datasetVersionId={VERSION_ID} onSaveReady={onSaveReady} />);
+    await screen.findByTestId("review-correction-canvas");
+
+    let saved: boolean | undefined;
+    await act(async () => {
+      saved = await onSaveReady.mock.lastCall![0]();
+    });
+
+    expect(saved).toBe(false);
+    expect(screen.getByText(/this photo stays open/)).toBeInTheDocument();
   });
 
   it("stays on the open item when the next photo cannot load", async () => {
