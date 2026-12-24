@@ -361,6 +361,25 @@ describe("AnnotationWorkspace", () => {
     ).toHaveClass("is-selected");
   });
 
+  it("opens on the requested saved box instead of the first one", () => {
+    const { container } = render(
+      <AnnotationWorkspace fixture={twoSavedBoxes()} openOnAnnotationId="server-2" />,
+    );
+
+    const selected = container.querySelectorAll(".annotation.is-selected");
+    expect(selected).toHaveLength(1);
+    expect(selected[0]).toHaveAttribute("data-annotation-id", "local-2");
+  });
+
+  it("selects nothing when the requested box is not on the photo", () => {
+    const { container } = render(
+      <AnnotationWorkspace fixture={twoSavedBoxes()} openOnAnnotationId="server-3" />,
+    );
+
+    expect(container.querySelectorAll(".annotation")).toHaveLength(2);
+    expect(container.querySelector(".annotation.is-selected")).toBeNull();
+  });
+
   it("shows timing lines after running the production benchmark", async () => {
     vi.stubGlobal(
       "requestAnimationFrame",
@@ -1805,6 +1824,17 @@ function rowIds(container: HTMLElement) {
   return [...container.querySelectorAll(".box-row")].map(
     (row) => row.getAttribute("data-annotation-id")!,
   );
+}
+
+function twoSavedBoxes() {
+  return {
+    ...DEMO_FIXTURE,
+    annotations: DEMO_FIXTURE.annotations.slice(1, 3).map((box, index) => ({
+      ...box,
+      id: `local-${index + 1}`,
+      serverId: `server-${index + 1}`,
+    })),
+  };
 }
 
 function persistentFixture() {

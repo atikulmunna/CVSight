@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AnnotationBox, CanvasFixture } from "../canvas/model";
@@ -35,8 +36,22 @@ vi.mock("../canvas/liveFixture", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../canvas/liveFixture")>()),
   loadLiveFixture: mocks.loadLiveFixture,
 }));
+// Like the real canvas, this reads the box to open on only when it mounts.
 vi.mock("../canvas/AnnotationWorkspace", () => ({
-  AnnotationWorkspace: () => <div data-testid="review-correction-canvas" />,
+  AnnotationWorkspace: function Canvas({
+    openOnAnnotationId,
+  }: {
+    openOnAnnotationId?: string;
+  }) {
+    const [selected, setSelected] = useState(openOnAnnotationId);
+    return (
+      <div data-testid="review-correction-canvas" data-selected={selected}>
+        <button type="button" onClick={() => setSelected("another-box")}>
+          Select another box
+        </button>
+      </div>
+    );
+  },
 }));
 
 describe("ReviewWorkspace", () => {
@@ -93,6 +108,69 @@ describe("ReviewWorkspace", () => {
     fireEvent.click(screen.getByRole("button", { name: "Sign off snapshot" }));
     await waitFor(() => expect(mocks.signOffReview).toHaveBeenCalledWith(VERSION_ID));
     expect(await screen.findByText("Snapshot review is signed.")).toBeInTheDocument();
+  });
+
+  it("opens the canvas on the queue item, also for two items on one photo", async () => {
+    mocks.loadReviewQueue.mockResolvedValueOnce(twoItemQueue());
+    render(<ReviewWorkspace datasetVersionId={VERSION_ID} />);
+
+    const canvas = () => screen.getByTestId("review-correction-canvas");
+    await waitFor(() => expect(canvas()).toHaveAttribute("data-selected", ANNOTATION_ID));
+
+    fireEvent.click(queueItem(2));
+    await waitFor(() =>
+      expect(canvas()).toHaveAttribute("data-selected", OTHER_ANNOTATION_ID),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Select another box" }));
+    expect(canvas()).toHaveAttribute("data-selected", "another-box");
+    fireEvent.click(queueItem(2));
+    await waitFor(() =>
+      expect(canvas()).toHaveAttribute("data-selected", OTHER_ANNOTATION_ID),
+    );
+  });
+
+  it("keeps the open item with its own photo until the next photo has loaded", async () => {
+    mocks.loadReviewQueue.mockResolvedValueOnce(twoItemQueue());
+    render(<ReviewWorkspace datasetVersionId={VERSION_ID} />);
+    const canvas = await screen.findByTestId("review-correction-canvas");
+
+    let finishLoading: (value: CanvasFixture) => void = () => {};
+    mocks.loadLiveFixture.mockReturnValueOnce(
+      new Promise<CanvasFixture>((resolve) => {
+        finishLoading = resolve;
+      }),
+    );
+    fireEvent.click(queueItem(2));
+
+    expect(canvas).toHaveAttribute("data-selected", ANNOTATION_ID);
+    expect(queueItem(1)).toHaveClass("is-selected");
+    expect(queueItem(1)).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Approve revision" })).toBeDisabled();
+
+    await act(async () => finishLoading(fixture()));
+    expect(queueItem(2)).toHaveClass("is-selected");
+    expect(queueItem(1)).toBeEnabled();
+    expect(screen.getByTestId("review-correction-canvas")).toHaveAttribute(
+      "data-selected",
+      OTHER_ANNOTATION_ID,
+    );
+  });
+
+  it("stays on the open item when the next photo cannot load", async () => {
+    mocks.loadReviewQueue.mockResolvedValueOnce(twoItemQueue());
+    render(<ReviewWorkspace datasetVersionId={VERSION_ID} />);
+    await screen.findByTestId("review-correction-canvas");
+
+    mocks.loadLiveFixture.mockRejectedValueOnce(new Error("unavailable"));
+    fireEvent.click(queueItem(2));
+
+    expect(await screen.findByText("Review image unavailable")).toBeInTheDocument();
+    expect(queueItem(1)).toHaveClass("is-selected");
+    expect(screen.getByTestId("review-correction-canvas")).toHaveAttribute(
+      "data-selected",
+      ANNOTATION_ID,
+    );
   });
 
   it("lines up every accepted box with the SKU next to its reference photo", async () => {
@@ -271,6 +349,20 @@ function openQueue(): ReviewQueue {
       },
     ],
   };
+}
+
+function twoItemQueue(): ReviewQueue {
+  const queue = openQueue();
+  return {
+    ...queue,
+    totalRiskItems: 2,
+    unresolvedCount: 2,
+    items: [...queue.items, { ...queue.items[0]!, annotationId: OTHER_ANNOTATION_ID }],
+  };
+}
+
+function queueItem(rank: number): HTMLElement {
+  return screen.getByRole("button", { name: new RegExp(`^${rank}\\s*review-shelf`) });
 }
 
 function clearQueue(): ReviewQueue {

@@ -21,8 +21,18 @@ export function ReviewWorkspace({ datasetVersionId }: ReviewWorkspaceProps) {
   const [queue, setQueue] = useState<ReviewQueue | null>(null);
   const [selected, setSelected] = useState<ReviewItem | null>(null);
   const [fixture, setFixture] = useState<CanvasFixture | null>(null);
+  // Remounts the canvas each time an item opens, because it picks its box on mount.
+  const [openCount, setOpenCount] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // The item and its photo change together, so the canvas never shows one with the other.
+  async function openItem(item: ReviewItem | null) {
+    const loaded = item ? await loadLiveFixture(item.imageId) : null;
+    setSelected(item);
+    setFixture(loaded);
+    setOpenCount((count) => count + 1);
+  }
 
   async function refreshQueue(
     preferredAnnotationId: string | null = selected?.annotationId ?? null,
@@ -39,8 +49,7 @@ export function ReviewWorkspace({ datasetVersionId }: ReviewWorkspaceProps) {
         loaded.items.find((item) => item.annotationId === preferredAnnotationId) ??
         loaded.items[0] ??
         null;
-      setSelected(next);
-      setFixture(next ? await loadLiveFixture(next.imageId) : null);
+      await openItem(next);
     } catch (requestError) {
       setError(reviewErrorMessage(requestError));
     } finally {
@@ -78,9 +87,8 @@ export function ReviewWorkspace({ datasetVersionId }: ReviewWorkspaceProps) {
 
   async function selectItem(item: ReviewItem) {
     try {
-      setSelected(item);
       setBusy(true);
-      setFixture(await loadLiveFixture(item.imageId));
+      await openItem(item);
       setError(null);
     } catch {
       setError("Review image unavailable");
@@ -96,7 +104,6 @@ export function ReviewWorkspace({ datasetVersionId }: ReviewWorkspaceProps) {
     try {
       setBusy(true);
       await submitReviewDecision(datasetVersionId, selected, decision);
-      setSelected(null);
       await refreshQueue(null);
     } catch {
       setError("Review item changed. Refresh and try again.");
@@ -161,6 +168,7 @@ export function ReviewWorkspace({ datasetVersionId }: ReviewWorkspaceProps) {
               className={`review-item ${selected?.annotationId === item.annotationId ? "is-selected" : ""}`}
               key={item.annotationId}
               onClick={() => void selectItem(item)}
+              disabled={busy}
             >
               <span className="review-rank">{index + 1}</span>
               <span className="review-item-copy">
@@ -209,7 +217,8 @@ export function ReviewWorkspace({ datasetVersionId }: ReviewWorkspaceProps) {
           <AnnotationWorkspace
             fixture={fixture}
             mode="verify"
-            key={`${fixture.images[0]?.id ?? "review"}:${selected?.annotationRevision ?? 0}`}
+            openOnAnnotationId={selected?.annotationId}
+            key={openCount}
           />
         ) : (
           <div className="review-canvas-empty">

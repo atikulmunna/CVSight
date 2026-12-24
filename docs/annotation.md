@@ -361,7 +361,8 @@ risk score. The current signals are propagated origin, Unknown or unassigned pro
 identity, recorded hard-pair review, low model-to-human box agreement, a propagated
 label that conflicts with its current seed, and an explicit reviewer flag.
 
-The workspace embeds the same revision-safe annotation canvas used for box correction.
+The workspace embeds the same revision-safe annotation canvas used for box correction,
+opened with the queue item's box selected.
 After saving a correction, refresh the queue before deciding. Approve and Flag append a
 new annotation revision with reviewer provenance and an immutable review-decision row.
 A stale item returns a conflict instead of overwriting the corrected revision.

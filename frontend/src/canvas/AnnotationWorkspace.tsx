@@ -79,6 +79,9 @@ type AnnotationWorkspaceProps = {
   fixture: CanvasFixture;
   mode?: "verify" | "assign";
   purpose?: "annotation" | "gap-review";
+  // The saved annotation to open on. When it is not on the photo nothing is selected,
+  // so a decision never lands on a different box.
+  openOnAnnotationId?: string;
   onAnnotationsChange?: (annotations: AnnotationBox[]) => void;
   onSaveStateChange?: (
     status: SaveStatus,
@@ -97,6 +100,7 @@ export function AnnotationWorkspace({
   fixture,
   mode = "verify",
   purpose = "annotation",
+  openOnAnnotationId,
   onAnnotationsChange,
   onSaveStateChange,
   measuring = false,
@@ -144,14 +148,19 @@ export function AnnotationWorkspace({
       ),
     [workspaceAnnotations],
   );
-  const [selection, setSelection] = useState<Selection>(() =>
-    selectOnly(
+  const [selection, setSelection] = useState<Selection>(() => {
+    if (openOnAnnotationId) {
+      return selectOnly(
+        orderedAnnotations.find((box) => box.serverId === openOnAnnotationId)?.id ?? null,
+      );
+    }
+    return selectOnly(
       (isGapReview
         ? orderedAnnotations.find((box) => !isResolvedAnnotation(box))
         : orderedAnnotations[0]
       )?.id ?? orderedAnnotations[0]?.id ?? null,
-    ),
-  );
+    );
+  });
   const selectedId = selection.primary;
   const setSelectedId = useCallback(
     (id: string | null) => setSelection(selectOnly(id)),

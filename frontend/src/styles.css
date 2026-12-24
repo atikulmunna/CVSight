@@ -6107,6 +6107,12 @@ kbd {
   border-color: var(--violet-line);
 }
 
+/* Every item is disabled while a photo loads; dimming them all would flash the list. */
+.review-item:disabled {
+  cursor: progress;
+  opacity: 1;
+}
+
 .review-item.is-selected {
   background: var(--violet-soft);
   border-color: var(--violet);
