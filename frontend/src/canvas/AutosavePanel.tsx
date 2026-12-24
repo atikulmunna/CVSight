@@ -72,7 +72,7 @@ export function AutosavePanel({
           </span>
           <div>
             <button type="button" onClick={onKeepLocal}>
-              Keep my edit
+              Keep my version
             </button>
             <button type="button" onClick={onUseServer}>
               Use server

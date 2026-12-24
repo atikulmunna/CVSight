@@ -2,8 +2,10 @@ import { useEffect, useState } from "react";
 
 import App from "../App";
 import type { AuthSession } from "../auth/api";
+import { Link } from "../Link";
 import type { Workspace } from "../workspace";
 import { isMissingProject, loadProject, type ProjectSummary } from "./api";
+import { projectPath } from "./paths";
 import { ProjectsHeader } from "./ProjectsHeader";
 
 type ProjectWorkspacePageProps = {
@@ -11,10 +13,7 @@ type ProjectWorkspacePageProps = {
   imageId: string | null;
   workspace: Workspace;
   currentUser: AuthSession;
-  onBack: () => void;
   onLogout: () => Promise<void>;
-  onWorkspaceChange: (workspace: Workspace) => void;
-  onOpenImage: (imageId: string) => void;
 };
 
 type PageStatus = "loading" | "ready" | "missing" | "error";
@@ -24,10 +23,7 @@ export function ProjectWorkspacePage({
   imageId,
   workspace,
   currentUser,
-  onBack,
   onLogout,
-  onWorkspaceChange,
-  onOpenImage,
 }: ProjectWorkspacePageProps) {
   const [project, setProject] = useState<ProjectSummary | null>(null);
   const [status, setStatus] = useState<PageStatus>("loading");
@@ -63,7 +59,7 @@ export function ProjectWorkspacePage({
             <h1>{workspaceMessage(status).title}</h1>
             <p>{workspaceMessage(status).detail}</p>
             {status !== "loading" && (
-              <button type="button" onClick={onBack}>Back to project</button>
+              <Link className="button-link" href={projectPath(projectId)}>Back to project</Link>
             )}
           </section>
         </main>
@@ -80,10 +76,7 @@ export function ProjectWorkspacePage({
       imageId={imageId}
       initialWorkspace={workspace}
       projectLabel={project.name}
-      onExitWorkspace={onBack}
-      onWorkspaceChange={onWorkspaceChange}
       datasetId={project.id}
-      onOpenImage={onOpenImage}
     />
   );
 }

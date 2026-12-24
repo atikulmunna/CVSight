@@ -1,7 +1,9 @@
 import { useEffect, useState, type ReactNode } from "react";
 
 import type { AuthSession } from "../auth/api";
+import { usePageTitle } from "../usePageTitle";
 import { isMissingProject, loadProject, type ProjectSummary } from "./api";
+import { BackToProjects } from "./BackToProjects";
 import {
   loadModelCandidates,
   loadModelDeployment,
@@ -21,12 +23,6 @@ import { ProjectsHeader } from "./ProjectsHeader";
 type ProjectModelsPageProps = {
   projectId: string;
   currentUser: AuthSession;
-  onBack: () => void;
-  onOpenOverview: () => void;
-  onOpenImages: () => void;
-  onOpenReview: (project: ProjectSummary) => void;
-  onOpenVersions: (project: ProjectSummary) => void;
-  onOpenAnalytics: (project: ProjectSummary) => void;
   onLogout: () => Promise<void>;
 };
 
@@ -50,15 +46,10 @@ const ROLE_LABELS: Record<ModelRole, string> = {
 export function ProjectModelsPage({
   projectId,
   currentUser,
-  onBack,
-  onOpenOverview,
-  onOpenImages,
-  onOpenReview,
-  onOpenVersions,
-  onOpenAnalytics,
   onLogout,
 }: ProjectModelsPageProps) {
   const [project, setProject] = useState<ProjectSummary | null>(null);
+  usePageTitle("Models", project?.name);
   const [projectStatus, setProjectStatus] = useState<"loading" | "ready" | "missing" | "error">("loading");
   const [role, setRole] = useState<ModelRole>("known_sku_detector");
   const [refreshKey, setRefreshKey] = useState(0);
@@ -106,7 +97,7 @@ export function ProjectModelsPage({
                   : "The project service could not be reached."}
             </p>
             {projectStatus !== "loading" && (
-              <button type="button" onClick={onBack}>Back to projects</button>
+              <BackToProjects />
             )}
           </section>
         </main>
@@ -122,13 +113,6 @@ export function ProjectModelsPage({
           project={project}
           currentUser={currentUser}
           active="models"
-          onBack={onBack}
-          onOverview={onOpenOverview}
-          onImages={onOpenImages}
-          onReview={() => onOpenReview(project)}
-          onVersions={() => onOpenVersions(project)}
-          onModels={() => undefined}
-          onAnalytics={() => onOpenAnalytics(project)}
         />
 
         <section className="project-versions-heading">

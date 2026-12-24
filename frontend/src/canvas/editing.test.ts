@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { webcrypto } from "node:crypto";
+
+import { describe, expect, it, vi } from "vitest";
 
 import {
   acceptBox,
@@ -10,7 +12,7 @@ import {
   dragGeometry,
   duplicateBox,
   flagBox,
-  localBoxId,
+  newBoxId,
   nudgeBox,
   pasteBox,
   rejectBox,
@@ -20,6 +22,7 @@ import {
   withGeometry,
   withOutline,
 } from "./editing";
+import { isUuid } from "./liveFixture";
 import type { AnnotationBox, PolygonPoint } from "./model";
 
 const BOX: AnnotationBox = {
@@ -347,12 +350,16 @@ describe("annotation editing", () => {
     });
   });
 
-  it("gives every unsaved box a distinct id that starts with its prefix", () => {
-    const first = localBoxId("pasted");
-    const second = localBoxId("pasted");
+  it("gives every new box a UUID, also without HTTPS", () => {
+    // Browsers offer randomUUID only on HTTPS and localhost.
+    vi.stubGlobal("crypto", {
+      getRandomValues: (bytes: Uint8Array) => webcrypto.getRandomValues(bytes),
+    });
+    const ids = Array.from({ length: 50 }, newBoxId);
+    vi.unstubAllGlobals();
 
-    expect(first).toMatch(/^pasted-\d+-\d+$/);
-    expect(second).not.toBe(first);
+    expect(ids.every(isUuid)).toBe(true);
+    expect(new Set(ids).size).toBe(50);
   });
 
   it("pastes a new proposal offset on its own photo and in place on another", () => {

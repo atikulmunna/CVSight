@@ -163,7 +163,8 @@ textarea {
   color: inherit;
 }
 
-button {
+button,
+.button-link {
   min-height: 34px;
   padding: 0 14px;
   background: var(--surface);
@@ -174,14 +175,25 @@ button {
   transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 
-button:hover:not(:disabled) {
+button:hover:not(:disabled),
+.button-link:hover {
   border-color: var(--violet);
   color: var(--violet-strong);
 }
 
-button:disabled {
+button:disabled,
+.button-link[aria-disabled="true"] {
   cursor: not-allowed;
   opacity: 0.5;
+}
+
+/* A link that looks like a button, with the centered label a button has by itself. */
+.button-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: inherit;
+  text-decoration: none;
 }
 
 button:focus-visible,
@@ -598,7 +610,7 @@ code {
   scrollbar-width: none;
 }
 
-.project-navigation button {
+.project-navigation :is(button, a) {
   min-height: 40px;
   padding: 0 14px;
   background: transparent;
@@ -610,12 +622,12 @@ code {
   white-space: nowrap;
 }
 
-.project-navigation button:hover:not(:disabled) {
+.project-navigation :is(button, a):hover:not(:disabled) {
   color: var(--ink);
   border-bottom-color: var(--line-strong);
 }
 
-.project-navigation button.is-active {
+.project-navigation a.is-active {
   color: var(--ink);
   background: var(--tag);
   border-bottom-color: var(--ink);
@@ -819,7 +831,7 @@ code {
   color: var(--muted);
 }
 
-.projects-message button {
+.projects-message :is(button, a) {
   margin-top: 8px;
 }
 
@@ -1282,7 +1294,7 @@ code {
   font-size: 14px;
 }
 
-.project-action-grid button {
+.project-action-grid a {
   align-self: flex-start;
   margin-top: 6px;
 }
@@ -1374,24 +1386,23 @@ code {
   margin-top: 16px;
 }
 
-.project-image-grid > button {
+.project-image-grid > a {
   position: relative;
   display: grid;
-  min-height: 0;
-  padding: 0;
   overflow: hidden;
-  text-align: left;
+  color: inherit;
+  font-weight: 500;
+  text-decoration: none;
   background: var(--surface);
-  border-color: var(--line);
+  border: 1px solid var(--line);
   border-radius: 12px;
   transition: box-shadow 160ms ease, transform 160ms ease, border-color 160ms ease;
 }
 
-.project-image-grid > button:hover:not(:disabled) {
+.project-image-grid > a:hover {
   border-color: var(--violet-line);
   box-shadow: var(--lift);
   transform: translateY(-2px);
-  color: inherit;
 }
 
 .project-image-grid img {
@@ -2342,7 +2353,7 @@ code {
   line-height: 1.35;
 }
 
-.image-review-bar button {
+.image-review-bar :is(button, a) {
   min-height: 36px;
   padding: 0 12px;
   white-space: nowrap;
@@ -2411,18 +2422,6 @@ code {
   white-space: nowrap;
 }
 
-.project-path-button {
-  min-height: 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  text-align: left;
-}
-
-.project-path-button:hover {
-  color: var(--text-primary);
-}
-
 .mode-tabs {
   padding: 3px;
   background: var(--ws-elevated);
@@ -2431,13 +2430,13 @@ code {
   box-shadow: none;
 }
 
-.mode-tabs button {
+.mode-tabs :is(button, a) {
   min-width: 96px;
   border: 0;
   font-size: 12px;
 }
 
-.mode-tabs button.is-active {
+.mode-tabs .is-active {
   color: var(--ink);
   background: var(--tag);
   box-shadow: inset 0 -2px 0 var(--ink);
@@ -4678,7 +4677,7 @@ kbd {
   font-size: 12px;
 }
 
-.mode-tabs button {
+.mode-tabs :is(button, a) {
   font-size: 13px;
   font-weight: 600;
 }
@@ -5544,16 +5543,19 @@ kbd {
   color: var(--violet);
 }
 
-.project-path,
-.project-path-button {
+.project-path {
   color: var(--muted);
   font-family: var(--font-ui);
   font-size: 13px;
   font-weight: 500;
 }
 
-.project-path-button:hover:not(:disabled) {
-  background: transparent;
+.project-path-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.project-path-link:hover {
   color: var(--violet-strong);
   text-decoration: underline;
   text-underline-offset: 3px;
@@ -5567,7 +5569,7 @@ kbd {
   background: var(--ws-elevated);
 }
 
-.mode-tabs button {
+.mode-tabs :is(button, a) {
   min-width: 0;
   min-height: 32px;
   padding: 0 14px;
@@ -5580,12 +5582,12 @@ kbd {
   font-weight: 600;
 }
 
-.mode-tabs button:hover:not(:disabled) {
+.mode-tabs :is(button, a):hover {
   background: var(--surface);
   color: var(--ink);
 }
 
-.mode-tabs button.is-active {
+.mode-tabs .is-active {
   background: var(--tag);
   color: var(--ink);
   box-shadow: inset 0 -2px 0 var(--ink);
@@ -5661,7 +5663,7 @@ kbd {
 }
 
 @media (max-width: 1280px) {
-  .mode-tabs button {
+  .mode-tabs :is(button, a) {
     padding: 0 8px;
   }
 

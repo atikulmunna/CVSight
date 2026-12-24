@@ -1,62 +1,42 @@
 import type { AuthSession } from "../auth/api";
+import { Link } from "../Link";
 import type { ProjectSummary } from "./api";
+import { projectPath, type ProjectPage } from "./paths";
 
 type ProjectNavigationProps = {
-  active: "overview" | "images" | "versions" | "models";
+  active: ProjectPage;
   currentUser: AuthSession;
   project: ProjectSummary;
-  onImages: () => void;
-  onOverview: () => void;
-  onReview: () => void;
-  onVersions: () => void;
-  onModels: () => void;
-  onAnalytics: () => void;
 };
 
-export function ProjectNavigation({
-  active,
-  currentUser,
-  project,
-  onImages,
-  onOverview,
-  onReview,
-  onVersions,
-  onModels,
-  onAnalytics,
-}: ProjectNavigationProps) {
+export function ProjectNavigation({ active, currentUser, project }: ProjectNavigationProps) {
   const canReview = currentUser.role === "owner" || currentUser.role === "reviewer";
+  const tab = (page: ProjectPage, label: string) => (
+    <Link
+      className={page === active ? "button-link is-active" : "button-link"}
+      aria-current={page === active ? "page" : undefined}
+      href={projectPath(project.id, page)}
+    >
+      {label}
+    </Link>
+  );
 
   return (
     <nav className="project-navigation" aria-label="Project">
-      <button className={active === "overview" ? "is-active" : ""} type="button" onClick={onOverview}>
-        Overview
-      </button>
-      <button className={active === "images" ? "is-active" : ""} type="button" onClick={onImages}>
-        Images
-      </button>
+      {tab("overview", "Overview")}
+      {tab("images", "Images")}
       <button type="button" disabled title="Choose an image from the Images page">Annotate</button>
-      {canReview && (
-        <button type="button" disabled={!project.openVersionId} onClick={onReview}>
-          Review
-        </button>
-      )}
+      {canReview &&
+        (project.openVersionId ? (
+          tab("review", "Review")
+        ) : (
+          <button type="button" disabled>Review</button>
+        ))}
       {currentUser.role === "owner" && (
         <>
-          <button
-            className={active === "versions" ? "is-active" : ""}
-            type="button"
-            onClick={onVersions}
-          >
-            Versions
-          </button>
-          <button
-            className={active === "models" ? "is-active" : ""}
-            type="button"
-            onClick={onModels}
-          >
-            Models
-          </button>
-          <button type="button" onClick={onAnalytics}>Analytics</button>
+          {tab("versions", "Versions")}
+          {tab("models", "Models")}
+          {tab("analytics", "Analytics")}
         </>
       )}
     </nav>

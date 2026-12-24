@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 
-import { createOutlinedBox, localBoxId, type ScenePoint } from "./editing";
+import { createOutlinedBox, newBoxId, type ScenePoint } from "./editing";
 import type { AnnotationBox, CanvasFixture } from "./model";
 import { nearestShelfRow } from "./model";
 import { defaultPointCount, outlineWithPoints, rankOutline, type RankedOutline } from "./outline";
@@ -104,7 +104,7 @@ export function useSmartPolygon({ fixture, activeAnnotations, onBox }: SmartPoly
     }
     onBox({
       ...preview,
-      id: localBoxId("smart"),
+      id: newBoxId(),
       shelfRow: nearestShelfRow(activeAnnotations, draft.clicks[0]!.y),
     });
   }

@@ -6,6 +6,7 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import Connection, and_, select, update
+from sqlalchemy.exc import IntegrityError
 
 from shelfsight_api.data_model import (
     AnnotationNotFoundError,
@@ -185,14 +186,54 @@ def create_image_annotation(
     image_id: UUID,
     values: Mapping[str, Any],
     actor: str,
+    *,
+    annotation_id: UUID | None = None,
 ) -> dict[str, Any]:
     _validate_values(connection, image_id, values)
     revision_values = dict(values)
     revision_values["source"] = "human"
     revision_values["provenance"] = _provenance(actor, "create")
-    annotation_id = create_annotation(connection, image_id, revision_values)
+    try:
+        with connection.begin_nested():
+            created_id = create_annotation(
+                connection, image_id, revision_values, annotation_id=annotation_id
+            )
+    except IntegrityError:
+        # Another request may have created the box at the same moment, so the database
+        # decides who was first, and only then is it worth looking the box up.
+        if annotation_id is None or not _is_same_creation(
+            connection, annotation_id, image_id, values
+        ):
+            raise
+        return get_current_annotation(connection, annotation_id)
     _mark_image_in_progress(connection, image_id)
-    return get_current_annotation(connection, annotation_id)
+    return get_current_annotation(connection, created_id)
+
+
+def _is_same_creation(
+    connection: Connection,
+    annotation_id: UUID,
+    image_id: UUID,
+    values: Mapping[str, Any],
+) -> bool:
+    """Whether this box already exists and began with these values. Later revisions do
+    not matter: the creation is what is being repeated."""
+    first = connection.execute(
+        select(annotation_records.c.image_id, *revision_value_columns())
+        .join(
+            annotation_revisions,
+            annotation_revisions.c.annotation_id == annotation_records.c.id,
+        )
+        .where(annotation_records.c.id == annotation_id, annotation_revisions.c.revision == 1)
+    ).mappings().one_or_none()
+    if first is None:
+        return False
+    # JSON has no tuples, so a stored outline comes back as lists.
+    polygon = values["polygon"] and [list(point) for point in values["polygon"]]
+    expected = {**values, "polygon": polygon, "image_id": image_id}
+    if any(first[name] != value for name, value in expected.items()):
+        raise StaleAnnotationRevisionError("annotation revision is stale")
+    return True
 
 
 def import_image_annotations(

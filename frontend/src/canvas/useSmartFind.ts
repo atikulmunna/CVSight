@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { localBoxId } from "./editing";
+import { newBoxId } from "./editing";
 import { nearestShelfRow, type AnnotationBox, type CanvasFixture } from "./model";
 import { requestSmartFind, smartBoxMessage } from "./smartBoxApi";
 import { foundProposals } from "./smartFind";
@@ -55,7 +55,7 @@ export function useSmartFind({
         bounds: fixture,
         labeled: activeAnnotations,
         keepOutlines: outlinesProducts,
-        newId: () => localBoxId("found"),
+        newId: newBoxId,
         shelfRowAt: (y) => nearestShelfRow(activeAnnotations, y),
       });
       onFound(proposals);

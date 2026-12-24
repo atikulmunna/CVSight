@@ -1,5 +1,6 @@
 import type { SaveStatus } from "./canvas/useAnnotationAutosave";
 import { reviewButtonState } from "./imageReview";
+import { Link } from "./Link";
 
 type ImageReviewBarProps = {
   photoName: string;
@@ -9,8 +10,9 @@ type ImageReviewBarProps = {
   saveStatus: SaveStatus;
   error: string | null;
   place?: { position: number; total: number } | null;
-  onPrevious?: () => void;
-  onNext?: () => void;
+  previousPath: string | null;
+  nextPath: string | null;
+  onOpen: (path: string) => void;
   onMarkReviewed: () => void;
 };
 
@@ -22,13 +24,14 @@ export function ImageReviewBar({
   saveStatus,
   error,
   place,
-  onPrevious,
-  onNext,
+  previousPath,
+  nextPath,
+  onOpen,
   onMarkReviewed,
 }: ImageReviewBarProps) {
   const review = reviewButtonState(
     { reviewed, busy, unresolvedCount, saveStatus },
-    onNext ? "Mark reviewed and next" : "Mark reviewed",
+    nextPath ? "Mark reviewed and next" : "Mark reviewed",
   );
   return (
     <section className="image-review-bar" aria-label="Image review">
@@ -44,15 +47,11 @@ export function ImageReviewBar({
       )}
       {place && (
         <div className="image-review-nav">
-          <button type="button" onClick={onPrevious} disabled={busy || !onPrevious}>
-            Previous
-          </button>
+          <NeighborLink label="Previous" path={previousPath} busy={busy} onOpen={onOpen} />
           <span aria-label="Photo position">
             {place.position} of {place.total}
           </span>
-          <button type="button" onClick={onNext} disabled={busy || !onNext}>
-            Next
-          </button>
+          <NeighborLink label="Next" path={nextPath} busy={busy} onOpen={onOpen} />
         </div>
       )}
       <button
@@ -64,5 +63,35 @@ export function ImageReviewBar({
         {review.label}
       </button>
     </section>
+  );
+}
+
+function NeighborLink({
+  label,
+  path,
+  busy,
+  onOpen,
+}: {
+  label: string;
+  path: string | null;
+  busy: boolean;
+  onOpen: (path: string) => void;
+}) {
+  if (!path) {
+    return <button type="button" disabled>{label}</button>;
+  }
+  return (
+    <Link
+      className="button-link"
+      href={path}
+      aria-disabled={busy || undefined}
+      onFollow={() => {
+        if (!busy) {
+          onOpen(path);
+        }
+      }}
+    >
+      {label}
+    </Link>
   );
 }

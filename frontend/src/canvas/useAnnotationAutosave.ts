@@ -44,7 +44,6 @@ type PendingEdit = {
 export type AnnotationConflict = {
   local: AnnotationBox;
   server: AnnotationBox;
-  intent: EditIntent;
 };
 
 // A box whose edit the server refused. It waits outside the queue, so other boxes keep
@@ -217,10 +216,12 @@ export function useAnnotationAutosave(fixture: CanvasFixture) {
         queue.push({ id: box.id, intent, box });
       }
       store(annotationsRef.current, queue);
-      settle();
+      if (!conflict) {
+        settle();
+      }
       setQueueVersion((value) => value + 1);
     },
-    [dropRefused, settle, store, unsavedEdits],
+    [conflict, dropRefused, settle, store, unsavedEdits],
   );
 
   const replaceHistory = useCallback((next: EditHistory) => {
@@ -348,6 +349,26 @@ export function useAnnotationAutosave(fixture: CanvasFixture) {
     [savedCopy],
   );
 
+  // A create that is repeated is answered with the box as it stands now, which may include
+  // later changes. Edits still waiting here are either among those already, from another
+  // tab, or were made without knowing about them, which is a conflict.
+  const reconcileRepeatedCreate = useCallback(
+    (sent: PendingEdit, saved: AnnotationBox) => {
+      if (sent.intent !== "create" || (saved.revision ?? 1) === 1) {
+        return;
+      }
+      const box = annotationsRef.current.find((item) => item.id === sent.id) ?? sent.box;
+      const { serverId, revision } = saved;
+      if (unsavedEdits({ ...box, serverId, revision }).length > 0) {
+        throw new AnnotationSaveError(409, "stale_revision");
+      }
+      pendingRef.current = pendingRef.current.filter(
+        (item) => item === sent || item.id !== sent.id,
+      );
+    },
+    [unsavedEdits],
+  );
+
   const saveQueue = useCallback(async () => {
     setStatus("saving");
     setMessage("Saving changes");
@@ -365,6 +386,7 @@ export function useAnnotationAutosave(fixture: CanvasFixture) {
           continue;
         }
         remember(saved, pending.box);
+        reconcileRepeatedCreate(pending, saved);
         pendingRef.current.shift();
         pendingRef.current = pendingRef.current.map((item) =>
           item.id === pending.id
@@ -406,16 +428,17 @@ export function useAnnotationAutosave(fixture: CanvasFixture) {
         pending &&
         error instanceof AnnotationSaveError &&
         error.status === 409 &&
-        error.code === "stale_revision" &&
-        pending.box.serverId
+        error.code === "stale_revision"
       ) {
+        // The server knows a box that was sent before, but whose answer was lost, by its id.
+        const serverId = pending.box.serverId ?? pending.box.id;
         try {
-          const server = await fetchAnnotation(pending.box);
+          const server = await fetchAnnotation({ ...pending.box, serverId });
           const local =
             annotationsRef.current.find((box) => box.id === pending.id) ??
             pending.box;
-          savedRef.current.set(pending.box.serverId, server);
-          setConflict({ local, server, intent: pending.intent });
+          savedRef.current.set(serverId, server);
+          setConflict({ local, server });
           setStatus("conflict");
           setMessage("Server and local changes conflict");
         } catch (fetchError) {
@@ -425,7 +448,7 @@ export function useAnnotationAutosave(fixture: CanvasFixture) {
       }
       showFailure(error);
     }
-  }, [handleRefusal, remember, settle, showFailure, store]);
+  }, [handleRefusal, reconcileRepeatedCreate, remember, settle, showFailure, store]);
 
   // Saves every waiting edit, or waits for the save already running. Resolves to whether
   // the server now has every edit.
@@ -497,31 +520,25 @@ export function useAnnotationAutosave(fixture: CanvasFixture) {
     if (!conflict) {
       return;
     }
+    // The box may have changed again since the conflict showed, so take it as it stands.
+    const { id } = conflict.local;
     const rebased = {
-      ...conflict.local,
+      ...(annotationsRef.current.find((box) => box.id === id) ?? conflict.local),
       serverId: conflict.server.serverId,
       imageId: conflict.server.imageId,
       revision: conflict.server.revision,
     };
-    pendingRef.current = pendingRef.current.filter(
-      (item) => item.id !== conflict.local.id,
+    pendingRef.current = [
+      ...unsavedEdits(rebased),
+      ...pendingRef.current.filter((item) => item.id !== id),
+    ];
+    replaceAnnotations(
+      annotationsRef.current.map((box) => (box.id === id ? rebased : box)),
     );
-    pendingRef.current.unshift({
-      id: rebased.id,
-      intent: conflict.intent,
-      box: rebased,
-    });
-    const next = annotationsRef.current.map((box) =>
-      box.id === rebased.id ? rebased : box,
-    );
-    annotationsRef.current = next;
-    setAnnotations(next);
-    store(next, pendingRef.current);
     setConflict(null);
-    setStatus("saving");
-    setMessage("Retrying local change");
+    settle();
     setQueueVersion((value) => value + 1);
-  }, [conflict, store]);
+  }, [conflict, replaceAnnotations, settle, unsavedEdits]);
 
   useEffect(() => {
     const delay = SAVE_DELAYS[mode];
@@ -606,26 +623,7 @@ function restoreWorkspace(fixture: CanvasFixture): {
       images: fixture.images,
       boxes: stored.annotations,
     }).annotations;
-    const pending: PendingEdit[] = [];
-    if (Array.isArray(stored.pending)) {
-      for (const item of stored.pending) {
-        if (!item || typeof item !== "object" || Array.isArray(item)) {
-          continue;
-        }
-        const candidate = item as Record<string, unknown>;
-        if (
-          typeof candidate.id === "string" &&
-          isEditIntent(candidate.intent) &&
-          draft.some((box) => box.id === candidate.id)
-        ) {
-          pending.push({
-            id: candidate.id,
-            intent: candidate.intent,
-            box: draft.find((box) => box.id === candidate.id)!,
-          });
-        }
-      }
-    }
+    const pending = restorePending(stored.pending, draft);
     const merged = mergeDraft(
       fixture.annotations,
       draft,
@@ -635,6 +633,25 @@ function restoreWorkspace(fixture: CanvasFixture): {
   } catch {
     return { annotations: fixture.annotations, pending: [], wasRestored: false };
   }
+}
+
+function restorePending(stored: unknown, draft: AnnotationBox[]): PendingEdit[] {
+  const pending: PendingEdit[] = [];
+  for (const item of Array.isArray(stored) ? stored : []) {
+    const { id, intent } = (item ?? {}) as Record<string, unknown>;
+    const box = draft.find((candidate) => candidate.id === id);
+    if (!box || !isEditIntent(intent)) {
+      continue;
+    }
+    if (box.serverId !== null) {
+      pending.push({ id: box.id, intent, box });
+    } else if (!pending.some((edit) => edit.id === box.id)) {
+      // The draft keeps only the final box, so work out the steps again. A create with
+      // later decisions in it would not match the one the server may already have.
+      pending.push(...unsavedSteps(null, box).map((step) => ({ id: box.id, ...step })));
+    }
+  }
+  return pending;
 }
 
 // The freshly loaded server copy wins unless the draft holds something the server does

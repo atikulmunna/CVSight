@@ -14,7 +14,7 @@ import {
   dragGeometry,
   dragOutlinePoint,
   isOutlineHandle,
-  localBoxId,
+  newBoxId,
   removeOutlinePoint,
   withGeometry,
   withOutline,
@@ -177,7 +177,7 @@ export function useCanvasPointer({
     const start: DrawStart = {
       pointerId: event.pointerId,
       classType,
-      id: localBoxId(classType),
+      id: newBoxId(),
       imageIndex,
       shelfRow: nearestShelfRow(activeAnnotations, point.y),
       ...point,

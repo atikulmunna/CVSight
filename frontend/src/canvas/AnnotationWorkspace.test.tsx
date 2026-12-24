@@ -273,7 +273,7 @@ describe("AnnotationWorkspace", () => {
 
     drag(viewport, { x: 200, y: 200 }, { x: 320, y: 330 });
 
-    const drawn = container.querySelector<HTMLElement>('.box-row[data-annotation-id^="product-"]');
+    const drawn = container.querySelector<HTMLElement>(`.box-row:not([data-annotation-id="${existing.id}"])`);
     expect(drawn).toHaveTextContent("Unassigned");
     expect(drawn).toHaveAttribute("aria-selected", "true");
     expect(screen.getByLabelText("SKU assignment")).toBeInTheDocument();
@@ -282,7 +282,7 @@ describe("AnnotationWorkspace", () => {
       screen.getAllByRole("button", { name: /Aurora Cola 250ml 1 pack/ })[0]!,
     );
 
-    const named = container.querySelector<HTMLElement>('.box-row[data-annotation-id^="product-"]');
+    const named = container.querySelector<HTMLElement>(`.box-row:not([data-annotation-id="${existing.id}"])`);
     expect(named).toHaveTextContent("Aurora Cola 250ml 1 pack");
     expect(named).toHaveAttribute("aria-selected", "true");
     expect(viewport).toHaveClass("is-drawing-product");
@@ -291,7 +291,7 @@ describe("AnnotationWorkspace", () => {
 
     drag(viewport, { x: 420, y: 200 }, { x: 520, y: 330 });
     const rows = () =>
-      [...container.querySelectorAll<HTMLElement>('.box-row[data-annotation-id^="product-"]')];
+      [...container.querySelectorAll<HTMLElement>(`.box-row:not([data-annotation-id="${existing.id}"])`)];
     expect(rows()).toHaveLength(2);
     const repeated = rows().find((row) => row.getAttribute("aria-selected") === "true")!;
     expect(repeated).toHaveTextContent("Aurora Cola 250ml 1 pack");
@@ -870,7 +870,7 @@ describe("AnnotationWorkspace", () => {
     expect(first.container.querySelectorAll(".annotation")).toHaveLength(2);
     expect(
       first.container.querySelector(".annotation.is-selected")?.getAttribute("data-annotation-id"),
-    ).toMatch(/^pasted-/);
+    ).not.toBe(original.id);
     expect(selectedX(first.container)).toBe(original.x + 8);
 
     fireEvent.keyDown(viewport, { key: "z", ctrlKey: true });
@@ -1921,7 +1921,7 @@ describe("AnnotationWorkspace", () => {
       container.querySelector(".annotation.is-selected"),
     ).toHaveAttribute("data-state", "flagged");
 
-    fireEvent.click(screen.getByRole("button", { name: "Keep my edit" }));
+    fireEvent.click(screen.getByRole("button", { name: "Keep my version" }));
     await waitFor(() =>
       expect(
         screen.getByText("saved", { selector: ".save-state" }),

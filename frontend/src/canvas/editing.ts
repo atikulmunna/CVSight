@@ -22,13 +22,15 @@ export type ScenePoint = {
 const MIN_BOX_SIZE = 4;
 const DUPLICATE_OFFSET = 8;
 
-let localIdCount = 0;
-
-// An id for a box the server has not saved yet. The time keeps ids unique across
-// reloads, which restart the count, so a restored draft never collides with a new box.
-export function localBoxId(prefix: string): string {
-  localIdCount += 1;
-  return `${prefix}-${Date.now()}-${localIdCount}`;
+// The permanent id of a new box, a random UUID. The server creates each id once, so a box
+// that is sent again, after a lost answer or from a second tab, does not become two.
+export function newBoxId(): string {
+  // crypto.randomUUID would do, but browsers offer it only on HTTPS and localhost.
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6]! & 0x0f) | 0x40;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return hex.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-$3-$4-$5");
 }
 
 export function acceptBox(box: AnnotationBox): AnnotationBox {

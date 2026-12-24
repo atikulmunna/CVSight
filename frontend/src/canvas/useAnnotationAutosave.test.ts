@@ -9,6 +9,7 @@ import { useAnnotationAutosave } from "./useAnnotationAutosave";
 const IMAGE_ID = "00000000-0000-4000-8000-000000000001";
 const ACTIVE_SKU = "00000000-0000-4000-8000-0000000000a1";
 const MERGED_SKU = "00000000-0000-4000-8000-0000000000a2";
+const NEW_BOX = "00000000-0000-4000-8000-0000000000b1";
 const COLLEAGUE_SKU = "00000000-0000-4000-8000-0000000000a3";
 
 let server: ReturnType<typeof fakeServer>;
@@ -122,6 +123,114 @@ describe("useAnnotationAutosave", () => {
     await act(() => result.current.flush());
     act(() => result.current.discardRefused("box-1"));
     expect(boxOf(result.current, "box-1")).toMatchObject({ skuId, sku: skuName });
+  });
+
+  it("keeps every edit of a box when the local version wins a conflict", async () => {
+    const { result } = openPhoto();
+    act(() => {
+      name(result.current, "box-1", ACTIVE_SKU);
+      moveTo(result.current, "box-1", 40);
+    });
+    server.changeElsewhere("box-1", { y: 25 });
+    await act(() => result.current.flush());
+    expect(result.current.status).toBe("conflict");
+    // The panel does not lock the canvas.
+    act(() => moveTo(result.current, "box-1", 77));
+    expect(result.current.status).toBe("conflict");
+
+    act(() => result.current.keepLocalVersion());
+    await act(() => result.current.flush());
+
+    expect(result.current.status).toBe("saved");
+    expect(server.box("box-1")).toMatchObject({ x: 77, y: 10, sku_id: ACTIVE_SKU });
+    expect(boxOf(result.current, "box-1")).toMatchObject({ x: 77, y: 10, skuId: ACTIVE_SKU });
+  });
+
+  it("saves a new box once when the first answer is lost", async () => {
+    const { result } = openPhoto();
+    act(() => result.current.add(newBox({ id: NEW_BOX })));
+    server.loseNextAnswer = true;
+    await act(() => result.current.flush());
+    expect(result.current.status).toBe("offline");
+
+    await act(() => result.current.flush());
+
+    expect(result.current.status).toBe("saved");
+    expect(server.boxIds()).toEqual(["box-1", "box-2", NEW_BOX]);
+  });
+
+  it("does not overwrite what a colleague did to a new box whose answer was lost", async () => {
+    const { result } = openPhoto();
+    act(() => result.current.add(newBox({ id: NEW_BOX })));
+    server.loseNextAnswer = true;
+    await act(() => result.current.flush());
+    server.changeElsewhere(NEW_BOX, { y: 25, sku_id: COLLEAGUE_SKU });
+    act(() => moveTo(result.current, NEW_BOX, 60));
+
+    await act(() => result.current.flush());
+
+    expect(result.current.status).toBe("conflict");
+    expect(server.box(NEW_BOX)).toMatchObject({ x: 10, y: 25, sku_id: COLLEAGUE_SKU });
+    act(() => result.current.useServerVersion());
+    expect(boxOf(result.current, NEW_BOX)).toMatchObject({ y: 25, sku: "Fanta 250 ml" });
+    expect(result.current.status).toBe("saved");
+  });
+
+  it("saves a new box that was named before a reload lost its answer", async () => {
+    const first = openPhoto();
+    act(() => {
+      first.result.current.add(newBox({ id: NEW_BOX }));
+      first.result.current.edit(NEW_BOX, "accept", acceptBox);
+      name(first.result.current, NEW_BOX, ACTIVE_SKU);
+    });
+    server.loseNextAnswer = true;
+    await act(() => first.result.current.flush());
+    first.unmount();
+
+    const { result } = openPhoto();
+    await act(() => result.current.flush());
+
+    expect(result.current.status).toBe("saved");
+    expect(server.boxIds()).toHaveLength(3);
+    expect(server.box(NEW_BOX)).toMatchObject({ review_state: "accepted", sku_id: ACTIVE_SKU });
+  });
+
+  it("settles quietly when two tabs saved the same new box", async () => {
+    const first = openPhoto().result;
+    act(() => {
+      first.current.add(newBox({ id: NEW_BOX, confidence: null, shelfRow: null }));
+      first.current.edit(NEW_BOX, "accept", acceptBox);
+      name(first.current, NEW_BOX, ACTIVE_SKU);
+    });
+    const second = openPhoto().result;
+    await act(() => first.current.flush());
+
+    await act(() => second.current.flush());
+
+    expect(second.current.status).toBe("saved");
+    expect(server.box(NEW_BOX).revision).toBe(3);
+    expect(server.boxIds()).toHaveLength(3);
+  });
+
+  it("asks which version to keep when a new box changed after its answer was lost", async () => {
+    const { result } = openPhoto();
+    act(() => result.current.add(newBox({ id: NEW_BOX, x: 5 })));
+    server.loseNextAnswer = true;
+    await act(() => result.current.flush());
+    // The draft of a second tab holds the box as this tab moved it before saving.
+    const draft = JSON.parse(localStorage.getItem(localStorage.key(0)!)!);
+    draft.annotations.at(-1).x = 60;
+    localStorage.setItem(localStorage.key(0)!, JSON.stringify(draft));
+    const second = openPhoto().result;
+
+    await act(() => second.current.flush());
+    expect(second.current.status).toBe("conflict");
+    act(() => second.current.keepLocalVersion());
+    await act(() => second.current.flush());
+
+    expect(second.current.status).toBe("saved");
+    expect(server.box(NEW_BOX).x).toBe(60);
+    expect(server.boxIds()).toHaveLength(3);
   });
 
   it("saves a corrected new box with the decisions made on it", async () => {
@@ -432,6 +541,7 @@ function savedBox(id: string) {
 // and a refused edit that was retried without end would hang these tests.
 function fakeServer() {
   const boxes = new Map(["box-1", "box-2"].map((id) => [id, savedBox(id)]));
+  const creations = new Map<string, string>();
   let held = Promise.resolve();
   const state = {
     failure: null as number | null,
@@ -443,10 +553,13 @@ function fakeServer() {
       });
       return release;
     },
+    // The change is saved, but the connection drops before the browser hears of it.
+    loseNextAnswer: false,
     photoWidth: 1_000,
     activeSkus: new Set([ACTIVE_SKU]),
     requests: [] as string[],
     box: (id: string) => boxes.get(id)!,
+    boxIds: () => [...boxes.keys()],
     changeElsewhere: (id: string, values: Partial<ServerBox>) => {
       const current = boxes.get(id)!;
       boxes.set(id, { ...current, ...values, revision: current.revision + 1 });
@@ -457,7 +570,12 @@ function fakeServer() {
       if (state.failure !== null) {
         return reply(state.failure, null);
       }
-      return init?.body ? save(url, JSON.parse(String(init.body))) : read(url);
+      const answer = init?.body ? save(url, JSON.parse(String(init.body))) : read(url);
+      if (state.loseNextAnswer) {
+        state.loseNextAnswer = false;
+        throw new TypeError("connection lost");
+      }
+      return answer;
     }),
   };
 
@@ -470,7 +588,15 @@ function fakeServer() {
   function save(url: string, body: Record<string, unknown>) {
     const [, , kind, id, action] = url.split("/");
     if (kind === "images") {
-      const created = { ...savedBox(`created-${boxes.size - 1}`), ...fields(body) };
+      const newId = String(body.id ?? `created-${boxes.size - 1}`);
+      const request = JSON.stringify(body);
+      if (boxes.has(newId)) {
+        return creations.get(newId) === request
+          ? reply(201, boxes.get(newId))
+          : refusal(409, "stale_revision");
+      }
+      creations.set(newId, request);
+      const created = { ...savedBox(newId), ...fields(body) };
       return write({ ...created, lifecycle_state: "proposed" }, body);
     }
     const current = boxes.get(id!)!;

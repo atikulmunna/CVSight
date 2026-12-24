@@ -1,5 +1,6 @@
 import { useState } from "react";
 
+import { workspacePath } from "../projects/paths";
 import type { ReviewQueue } from "./api";
 
 // Sign-off stops while photos are unfinished. The reviewer finishes them, or leaves them
@@ -34,7 +35,7 @@ export function UnfinishedPhotos({
         {queue.unfinishedImages.map((image) => (
           <li key={image.imageId}>
             {datasetId ? (
-              <a href={annotateUrl(datasetId, image.imageId)}>{image.imageName}</a>
+              <a href={workspacePath(datasetId, image.imageId, "verify")}>{image.imageName}</a>
             ) : (
               image.imageName
             )}
@@ -65,8 +66,4 @@ export function UnfinishedPhotos({
       )}
     </details>
   );
-}
-
-function annotateUrl(datasetId: string, imageId: string): string {
-  return `/projects/${encodeURIComponent(datasetId)}/annotate/${encodeURIComponent(imageId)}`;
 }
