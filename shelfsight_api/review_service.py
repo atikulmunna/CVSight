@@ -366,6 +366,7 @@ def _current_annotation_query() -> Any:
             images.c.original_filename,
             images.c.canonical_width,
             images.c.canonical_height,
+            skus.c.name.label("sku_name"),
             skus.c.is_unknown.label("sku_is_unknown"),
         )
         .join(
@@ -417,6 +418,7 @@ def _review_items(
                 "image_url": f"/api/images/{row['image_id']}/media/canonical",
                 "class_type": row["class_type"],
                 "sku_id": row["sku_id"],
+                "sku_name": row["sku_name"],
                 "review_state": row["review_state"],
                 "source": row["source"],
                 "risk_score": sum(reason["weight"] for reason in reasons),

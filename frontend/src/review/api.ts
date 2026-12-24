@@ -1,3 +1,5 @@
+import { isAnnotationClass, type AnnotationClass } from "../canvas/model";
+
 export type ReviewRiskCode =
   | "annotation_flagged"
   | "hard_pair_confusion"
@@ -20,6 +22,9 @@ export type ReviewItem = {
   imageId: string;
   imageName: string;
   imageUrl: string;
+  classType: AnnotationClass;
+  skuId: string | null;
+  skuName: string | null;
   riskScore: number;
   riskReasons: ReviewRiskReason[];
   resolved: boolean;
@@ -247,7 +252,7 @@ function parseUnfinishedImage(value: unknown): UnfinishedImage {
 
 function parseItem(value: unknown): ReviewItem {
   const data = record(value);
-  if (!Array.isArray(data.risk_reasons)) {
+  if (!Array.isArray(data.risk_reasons) || !isAnnotationClass(data.class_type)) {
     throw new ReviewApiError(502, "invalid_response");
   }
   return {
@@ -256,6 +261,10 @@ function parseItem(value: unknown): ReviewItem {
     imageId: uuid(data.image_id),
     imageName: requiredString(data.image_name),
     imageUrl: safeApiPath(data.image_url),
+    classType: data.class_type,
+    // The Unknown placeholder SKU has a fixed id that is not a regular UUID.
+    skuId: data.sku_id === null ? null : requiredString(data.sku_id),
+    skuName: data.sku_name === null ? null : requiredString(data.sku_name),
     riskScore: nonNegativeInteger(data.risk_score),
     riskReasons: data.risk_reasons.map(parseReason),
     resolved: requiredBoolean(data.resolved),

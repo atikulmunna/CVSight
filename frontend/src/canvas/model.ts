@@ -65,6 +65,10 @@ const ANNOTATION_CLASSES = new Set<AnnotationClass>([
   "shelf_label",
 ]);
 
+export function isAnnotationClass(value: unknown): value is AnnotationClass {
+  return ANNOTATION_CLASSES.has(value as AnnotationClass);
+}
+
 export function spatialReadingOrder(annotations: AnnotationBox[]): AnnotationBox[] {
   return readingRows(annotations).flat();
 }
@@ -257,7 +261,7 @@ function parseAnnotation(
   const source = requireRecord(value, `box ${index + 1}`);
   const classType = source.kind;
   const state = source.state;
-  if (typeof classType !== "string" || !ANNOTATION_CLASSES.has(classType as AnnotationClass)) {
+  if (!isAnnotationClass(classType)) {
     throw new Error(`box ${index + 1} has an invalid class`);
   }
   if (typeof state !== "string" || !OVERLAY_STATES.has(state as OverlayState)) {
@@ -290,7 +294,7 @@ function parseAnnotation(
     width,
     height,
     polygon: optionalPolygon(source.polygon, `box ${index + 1} polygon`),
-    classType: classType as AnnotationClass,
+    classType,
     state: state as OverlayState,
     lifecycleState: parseLifecycle(source.lifecycle_state, state as OverlayState),
     reviewState: parseReviewState(source.review_state, state as OverlayState),
@@ -429,7 +433,7 @@ function horizontalOrder(left: AnnotationBox, right: AnnotationBox): number {
   return left.x - right.x || left.id.localeCompare(right.id);
 }
 
-export function skuLabel(box: AnnotationBox): string {
+export function skuLabel(box: Pick<AnnotationBox, "classType" | "skuId" | "sku">): string {
   if (box.classType === "gap") {
     return "Visible gap";
   }

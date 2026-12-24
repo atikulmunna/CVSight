@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { AnnotationWorkspace } from "../canvas/AnnotationWorkspace";
 import { isUuid, loadLiveFixture } from "../canvas/liveFixture";
-import type { CanvasFixture } from "../canvas/model";
+import { boxPositions, type CanvasFixture } from "../canvas/model";
 import { PHOTO_STAYS_OPEN } from "../canvas/saveFailure";
 import type { SaveStatus } from "../canvas/useAnnotationAutosave";
 import {
@@ -13,6 +13,7 @@ import {
   type ReviewItem,
   type ReviewQueue,
 } from "./api";
+import { ReviewItemCard } from "./ReviewItemCard";
 import { SkuLineupPanel } from "./SkuLineupPanel";
 import { UnfinishedPhotos } from "./UnfinishedPhotos";
 
@@ -34,6 +35,8 @@ export function ReviewWorkspace({
   const [fixture, setFixture] = useState<CanvasFixture | null>(null);
   // Remounts the canvas each time an item opens, because it picks its box on mount.
   const [openCount, setOpenCount] = useState(0);
+  // Lives here because the canvas starts over with every item.
+  const [boxListShown, setBoxListShown] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const flushRef = useRef<(() => Promise<boolean>) | null>(null);
@@ -157,7 +160,8 @@ export function ReviewWorkspace({
     }
   }
 
-  const lineupSkuId = assignedSkuId(fixture, selected);
+  const positions = useMemo(() => boxPositions(fixture?.annotations ?? []), [fixture]);
+  const lineupSkuId = assignedSkuId(selected);
 
   if (!datasetVersionId) {
     return (
@@ -175,10 +179,20 @@ export function ReviewWorkspace({
           <h2>Quality review</h2>
           <span className="review-count">{queue?.unresolvedCount ?? 0}</span>
         </div>
-        <p className="review-guidance">
-          Correct boxes in the canvas, then refresh. Approve or flag the exact saved
-          revision.
-        </p>
+        <div className="review-guidance">
+          <p>
+            Correct boxes in the canvas, then refresh. Approve or flag the exact saved
+            revision.
+          </p>
+          <button
+            type="button"
+            className="review-list-toggle"
+            aria-expanded={boxListShown}
+            onClick={() => setBoxListShown(!boxListShown)}
+          >
+            {boxListShown ? "Hide box list" : "Show box list"}
+          </button>
+        </div>
         <div className="review-toolbar">
           <button type="button" onClick={() => void afterSaving(refreshQueue)} disabled={busy}>
             Refresh queue
@@ -205,24 +219,15 @@ export function ReviewWorkspace({
         )}
         <div className="review-list">
           {queue?.items.map((item, index) => (
-            <button
-              type="button"
-              className={`review-item ${selected?.annotationId === item.annotationId ? "is-selected" : ""}`}
+            <ReviewItemCard
               key={item.annotationId}
-              onClick={() => void afterSaving(() => selectItem(item))}
+              item={item}
+              rank={index + 1}
+              position={positions.get(item.annotationId)}
+              selected={selected?.annotationId === item.annotationId}
               disabled={busy}
-            >
-              <span className="review-rank">{index + 1}</span>
-              <span className="review-item-copy">
-                <strong>{item.imageName}</strong>
-                <span>Risk score {item.riskScore}</span>
-                <span className="review-reasons">
-                  {item.riskReasons.map((reason) => (
-                    <span key={reason.code}>{reason.label}</span>
-                  ))}
-                </span>
-              </span>
-            </button>
+              onSelect={() => void afterSaving(() => selectItem(item))}
+            />
           ))}
           {queue && queue.items.length === 0 && (
             <p className="review-cleared">
@@ -260,6 +265,7 @@ export function ReviewWorkspace({
             fixture={fixture}
             mode="verify"
             openOnAnnotationId={selected?.annotationId}
+            hideBoxList={!boxListShown}
             onSaveStateChange={handleSaveStateChange}
             key={openCount}
           />
@@ -289,17 +295,12 @@ function signOffErrorMessage(error: unknown): string {
   return "Snapshot sign-off failed";
 }
 
-// The review item does not carry its SKU, but the photo's saved annotations do. The
-// fixed id of the Unknown placeholder SKU fails isUuid, and it names no product to compare.
-function assignedSkuId(fixture: CanvasFixture | null, item: ReviewItem | null): string | null {
-  if (!fixture || !item) {
+// The fixed id of the Unknown placeholder SKU fails isUuid, and it names no product to compare.
+function assignedSkuId(item: ReviewItem | null): string | null {
+  if (item?.classType !== "product" || !item.skuId || !isUuid(item.skuId)) {
     return null;
   }
-  const box = fixture.annotations.find((annotation) => annotation.serverId === item.annotationId);
-  if (!box || box.classType !== "product" || !box.skuId || !isUuid(box.skuId)) {
-    return null;
-  }
-  return box.skuId;
+  return item.skuId;
 }
 
 function reviewErrorMessage(error: unknown): string {

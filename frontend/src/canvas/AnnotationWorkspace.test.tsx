@@ -440,6 +440,22 @@ describe("AnnotationWorkspace", () => {
     expect(scene.style.transform).not.toBe(opened);
   });
 
+  it("fits the photo again when the box list is shown or hidden", () => {
+    const { container, rerender } = render(
+      <AnnotationWorkspace fixture={boxesAtTheEdges()} hideBoxList />,
+    );
+    const scene = container.querySelector<HTMLElement>(".canvas-scene")!;
+    const opened = scene.style.transform;
+    expect(screen.queryByLabelText("Search boxes")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+    expect(scene.style.transform).not.toBe(opened);
+
+    rerender(<AnnotationWorkspace fixture={boxesAtTheEdges()} />);
+
+    expect(screen.getByLabelText("Search boxes")).toBeInTheDocument();
+    expect(scene.style.transform).toBe(opened);
+  });
+
   it("selects nothing when the requested box is not on the photo", () => {
     const { container } = render(
       <AnnotationWorkspace fixture={twoSavedBoxes()} openOnAnnotationId="server-3" />,

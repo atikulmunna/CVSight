@@ -66,6 +66,7 @@ class ReviewItemResponse(BaseModel):
     image_url: str
     class_type: Literal["product", "gap", "shelf_label"]
     sku_id: UUID | None
+    sku_name: str | None
     review_state: Literal["unreviewed", "accepted", "flagged"]
     source: Literal["model", "human", "propagated", "imported"]
     risk_score: int
