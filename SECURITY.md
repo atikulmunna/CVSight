@@ -111,6 +111,11 @@ than trusting a locally cached build.
 The `security` workflow runs the same gate every Monday, so a new advisory fails a run
 even when nothing has changed in the repository.
 
+On 2026-12-24 the gate passed again after new advisories. The web image now builds Caddy
+2.11.9 with Go 1.26.12, `x/net` 0.64.0 and `klauspost/compress` 1.20.2, which removed seven
+high findings in the Caddy binary. `parse5` and `semver` were raised in the frontend
+lockfile. The Pillow exception above was added on the same day.
+
 On 2026-11-05 the gate found new advisories, all fixed by upgrades. Pillow moved from
 12.3.0 to 13.0.0. Vite moved to 8.3.6 and Vitest to 4.1.12, and `npm audit fix` raised
 `brace-expansion`, `source-map-js`, `undici` and `zod`. The web image now builds Caddy
