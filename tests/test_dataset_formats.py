@@ -4,11 +4,13 @@ import csv
 import io
 import json
 import struct
+from zipfile import ZipFile
 
 import pytest
 import yaml
 
 from shelfsight_api.dataset_formats import ExportBox, ExportImage, write_dataset
+from shelfsight_api.export_archive import StoredEntries
 
 CLASSES = ["Dove Pink", 'Lux "Rose"', "unknown"]
 TRAIN = ExportImage(
@@ -17,7 +19,7 @@ TRAIN = ExportImage(
     width=200,
     height=100,
     image_format="jpeg",
-    data=b"jpeg-bytes-a",
+    read_data=lambda: b"jpeg-bytes-a",
     boxes=(ExportBox(0, 10, 20, 40, 30), ExportBox(1, 100, 50, 50, 50)),
 )
 VALID = ExportImage(
@@ -26,10 +28,10 @@ VALID = ExportImage(
     width=100,
     height=100,
     image_format="png",
-    data=b"png-bytes-b",
+    read_data=lambda: b"png-bytes-b",
     boxes=(ExportBox(2, 0, 0, 100, 100),),
 )
-EMPTY_TRAIN = ExportImage("c.jpg", "train", 50, 50, "jpeg", b"jpeg-bytes-c", ())
+EMPTY_TRAIN = ExportImage("c.jpg", "train", 50, 50, "jpeg", lambda: b"jpeg-bytes-c", ())
 IMAGES = [TRAIN, VALID, EMPTY_TRAIN]
 # A triangle outline with its bounds as the box, next to a box without an outline.
 OUTLINED = ExportImage(
@@ -38,7 +40,7 @@ OUTLINED = ExportImage(
     width=200,
     height=100,
     image_format="jpeg",
-    data=b"jpeg-bytes-d",
+    read_data=lambda: b"jpeg-bytes-d",
     boxes=(
         ExportBox(0, 10, 10, 30, 40, polygon=((10, 10), (40, 10), (25, 50))),
         ExportBox(2, 100, 20, 50, 30),
@@ -47,7 +49,7 @@ OUTLINED = ExportImage(
 
 
 def test_coco_writes_one_annotation_file_per_split_with_sequential_ids() -> None:
-    entries = write_dataset("coco", CLASSES, IMAGES)
+    entries = _written("coco", CLASSES, IMAGES)
 
     train = json.loads(entries["train/_annotations.coco.json"])
     assert [category["name"] for category in train["categories"]] == CLASSES
@@ -63,7 +65,7 @@ def test_coco_writes_one_annotation_file_per_split_with_sequential_ids() -> None
 
 
 def test_yolo_writes_normalized_centers_and_lists_only_present_splits() -> None:
-    entries = write_dataset("yolo", CLASSES, IMAGES)
+    entries = _written("yolo", CLASSES, IMAGES)
 
     assert entries["labels/train/a.txt"] == (
         b"0 0.150000 0.350000 0.200000 0.300000\n1 0.625000 0.750000 0.250000 0.500000\n"
@@ -77,7 +79,7 @@ def test_yolo_writes_normalized_centers_and_lists_only_present_splits() -> None:
 
 
 def test_coco_carries_an_outline_as_the_segmentation_and_its_area() -> None:
-    entries = write_dataset("coco", CLASSES, [OUTLINED])
+    entries = _written("coco", CLASSES, [OUTLINED])
 
     outlined, boxed = json.loads(entries["train/_annotations.coco.json"])["annotations"]
     assert outlined["segmentation"] == [[10, 10, 40, 10, 25, 50]]
@@ -88,7 +90,7 @@ def test_coco_carries_an_outline_as_the_segmentation_and_its_area() -> None:
 
 
 def test_yolo_segmentation_writes_outlines_and_boxes_as_polygons() -> None:
-    entries = write_dataset("yolo-seg", CLASSES, [OUTLINED, VALID])
+    entries = _written("yolo-seg", CLASSES, [OUTLINED, VALID])
 
     assert entries["labels/train/d.txt"] == (
         b"0 0.050000 0.100000 0.200000 0.100000 0.125000 0.500000\n"
@@ -101,7 +103,7 @@ def test_yolo_segmentation_writes_outlines_and_boxes_as_polygons() -> None:
 
 
 def test_csv_lists_one_row_per_box_in_pixel_corners() -> None:
-    entries = write_dataset("csv", CLASSES, IMAGES)
+    entries = _written("csv", CLASSES, IMAGES)
 
     rows = list(csv.reader(io.StringIO(entries["train/_annotations.csv"].decode())))
     assert rows == [
@@ -112,7 +114,7 @@ def test_csv_lists_one_row_per_box_in_pixel_corners() -> None:
 
 
 def test_createml_places_boxes_by_their_center() -> None:
-    entries = write_dataset("createml", CLASSES, IMAGES)
+    entries = _written("createml", CLASSES, IMAGES)
 
     train = json.loads(entries["train/_annotations.createml.json"])
     assert train[0]["annotations"][0] == {
@@ -123,7 +125,7 @@ def test_createml_places_boxes_by_their_center() -> None:
 
 
 def test_tfrecord_writes_framed_examples_and_an_escaped_label_map() -> None:
-    entries = write_dataset("tfrecord", CLASSES, IMAGES)
+    entries = _written("tfrecord", CLASSES, IMAGES)
 
     label_map = entries["label_map.pbtxt"].decode()
     assert 'item {\n  id: 2\n  name: "Lux \\"Rose\\""\n}' in label_map
@@ -136,7 +138,18 @@ def test_tfrecord_writes_framed_examples_and_an_escaped_label_map() -> None:
 
 def test_unknown_formats_are_not_written() -> None:
     with pytest.raises(KeyError):
-        write_dataset("voc", CLASSES, IMAGES)
+        _written("voc", CLASSES, IMAGES)
+
+
+def _written(
+    dataset_format: str, classes: list[str], images: list[ExportImage]
+) -> dict[str, bytes]:
+    entries = StoredEntries(io.BytesIO())
+    write_dataset(entries, dataset_format, classes, images)
+    output = io.BytesIO()
+    entries.write_zip(output)
+    with ZipFile(output) as bundle:
+        return {name: bundle.read(name) for name in bundle.namelist()}
 
 
 def _records(data: bytes) -> list[bytes]:

@@ -5,7 +5,7 @@ from shelfsight_api.tfrecord import (
     example_bytes,
     float_feature,
     int64_feature,
-    tfrecord_bytes,
+    tfrecord_parts,
 )
 
 # Golden values produced by TensorFlow 2.21: tf.train.Example.SerializeToString with
@@ -38,7 +38,7 @@ def test_examples_match_tensorflow_serialization() -> None:
 
 
 def test_record_framing_matches_tensorflow_writer() -> None:
-    assert tfrecord_bytes([b"cvsight", b""]).hex() == TENSORFLOW_RECORDS
+    assert b"".join(tfrecord_parts([b"cvsight", b""])).hex() == TENSORFLOW_RECORDS
 
 
 def test_empty_lists_are_valid_features() -> None:
