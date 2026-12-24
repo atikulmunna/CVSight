@@ -164,7 +164,7 @@ function ProjectOverview({
         }
         rail={
           progressStatus === "ready" && progress
-            ? { total: progress.images.total, reviewed: progress.qa.reviewedImages }
+            ? progress.images
             : null
         }
         onBack={onBack}
@@ -179,7 +179,7 @@ function ProjectOverview({
       {currentUser.role === "owner" &&
         progressStatus === "ready" &&
         progress &&
-        progress.qa.reviewedImages === 0 && (
+        progress.images.finished === 0 && (
         <FirstImageChecklist
           hasImages={progress.images.total > 0}
           onOpenImages={() => onOpenImages(project)}
@@ -355,8 +355,8 @@ function ProjectProgressSection({
           detail={identityProgressDetail(progress)}
         />
         <ProgressCard
-          label="QA reviewed"
-          done={progress.qa.reviewedImages}
+          label="Finished images"
+          done={progress.images.finished}
           total={progress.images.total}
           detail={qaProgressDetail(progress)}
         />
@@ -420,7 +420,7 @@ function qaProgressDetail(progress: ProjectProgress): string {
     return "Add images before starting QA.";
   }
   const flagLabel = progress.qa.flaggedAnnotations === 1 ? "annotation" : "annotations";
-  return `${progress.qa.reviewedImages} reviewed · ${progress.qa.flaggedAnnotations} flagged ${flagLabel}`;
+  return `${progress.images.finished} finished · ${progress.qa.flaggedAnnotations} flagged ${flagLabel}`;
 }
 
 function annotationActionState(
@@ -479,7 +479,7 @@ function reviewActionState(
       ? "1 flag remains"
       : `${progress.qa.flaggedAnnotations} flags remain`;
   }
-  const imagesLeft = progress.images.total - progress.qa.reviewedImages;
+  const imagesLeft = progress.images.total - progress.images.finished;
   if (imagesLeft > 0) {
     return `${imagesLeft} images left`;
   }
@@ -493,7 +493,7 @@ function reviewActionDetail(
   if (project.imageCount === 0 || !progress) {
     return "Resolve QA risks before freezing an immutable dataset version.";
   }
-  const imagesLeft = progress.images.total - progress.qa.reviewedImages;
+  const imagesLeft = progress.images.total - progress.images.finished;
   if (progress.qa.flaggedAnnotations > 0) {
     const label = progress.qa.flaggedAnnotations === 1 ? "annotation" : "annotations";
     return `Resolve ${progress.qa.flaggedAnnotations} flagged ${label} before release.`;

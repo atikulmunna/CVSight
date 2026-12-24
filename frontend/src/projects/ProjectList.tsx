@@ -28,7 +28,7 @@ export function ProjectList({
           <th scope="col">Project</th>
           <th scope="col">Type</th>
           <th scope="col">Images</th>
-          <th scope="col">Reviewed</th>
+          <th scope="col">Finished</th>
           <th scope="col">Working version</th>
           <th scope="col">Created</th>
           <th scope="col"><span className="sr-only">Actions</span></th>
@@ -77,7 +77,7 @@ function ProjectRow({
       </th>
       <td data-label="Type">{PROJECT_TYPE_LABELS[project.projectType]}</td>
       <td data-label="Images" className="project-list-number">{project.imageCount}</td>
-      <td data-label="Reviewed"><ReviewedProgress progress={progress} /></td>
+      <td data-label="Finished"><FinishedProgress progress={progress} /></td>
       <td data-label="Working version">{project.openVersionId ? "Editable" : "None"}</td>
       <td data-label="Created" className="project-list-number">{formatProjectDate(project.createdAt)}</td>
       <td className="project-list-action">
@@ -94,7 +94,7 @@ function ProjectRow({
   );
 }
 
-function ReviewedProgress({ progress }: { progress: ReviewProgress | undefined }) {
+function FinishedProgress({ progress }: { progress: ReviewProgress | undefined }) {
   if (progress === undefined) {
     return <span className="project-list-muted">Loading...</span>;
   }
@@ -105,13 +105,13 @@ function ReviewedProgress({ progress }: { progress: ReviewProgress | undefined }
   if (total === 0) {
     return <span className="project-list-muted">No images yet</span>;
   }
-  const reviewed = progress.qa.reviewedImages;
+  const { finished } = progress.images;
   return (
     <div className="project-list-progress">
       <span className="project-list-progress-track" aria-hidden="true">
-        <span style={{ width: `${Math.round((reviewed / total) * 100)}%` }} />
+        <span style={{ width: `${Math.round((finished / total) * 100)}%` }} />
       </span>
-      <span>{reviewed} of {total} reviewed</span>
+      <span>{finished} of {total} finished</span>
     </div>
   );
 }

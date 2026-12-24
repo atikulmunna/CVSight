@@ -60,6 +60,38 @@ describe("ProjectImagesPage", () => {
     );
   });
 
+  it.each([
+    ["unlabeled", true],
+    ["reviewed", false],
+    ["labeled", false],
+  ] as const)("shows the first image guidance next to an %s photo: %s", async (status, shown) => {
+    window.history.replaceState({}, "", `/projects/${PROJECT_ID}/images`);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/datasets") {
+          return Promise.resolve(response(200, [PROJECT]));
+        }
+        return Promise.resolve(
+          response(200, url === `/api/datasets/${PROJECT_ID}` ? PROJECT : imagePage(status)),
+        );
+      }),
+    );
+
+    render(
+      <ProjectRouter
+        currentUser={{ username: "owner", role: "owner" }}
+        onLogout={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByText(`shelf-${status}.jpg`)).toBeInTheDocument();
+    expect(screen.queryAllByRole("region", { name: "First image guidance" })).toHaveLength(
+      shown ? 1 : 0,
+    );
+  });
+
   it("queues pre-labels for unlabeled photos and says when no worker is running", async () => {
     window.history.replaceState({}, "", `/projects/${PROJECT_ID}/images`);
     const fetcher = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
@@ -356,7 +388,7 @@ describe("ProjectImagesPage", () => {
   });
 });
 
-function imagePage(status: "unlabeled" | "reviewed") {
+function imagePage(status: "unlabeled" | "reviewed" | "labeled") {
   return {
     images: [
       {

@@ -7,6 +7,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import Connection, Select, and_, func, insert, literal, select
 from sqlalchemy.sql.selectable import Subquery
 
+from shelfsight_api.data_model import FINISHED_IMAGE_STATUSES
 from shelfsight_api.export_service import ExportType
 from shelfsight_api.models import (
     annotation_records,
@@ -302,6 +303,9 @@ def get_dataset_version_progress(
             func.count(image_rows.c.image_id)
             .filter(image_rows.c.status == "reviewed")
             .label("reviewed"),
+            func.count(image_rows.c.image_id)
+            .filter(image_rows.c.status.in_(FINISHED_IMAGE_STATUSES))
+            .label("finished"),
         )
     ).mappings().one()
 
@@ -345,6 +349,7 @@ def get_dataset_version_progress(
         "dataset_version_id": dataset_version_id,
         "images": {
             "total": int(image_counts["total"]),
+            "finished": int(image_counts["finished"]),
         },
         "annotations": {
             "total": int(annotation_counts["total"]),

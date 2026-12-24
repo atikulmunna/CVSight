@@ -281,6 +281,9 @@ describe("ProjectRouter", () => {
     expect(await screen.findByText("Box decisions")).toBeInTheDocument();
     expect(screen.getByText("15/20")).toBeInTheDocument();
     expect(screen.getByText("9 known · 2 Unknown · 1 unassigned")).toBeInTheDocument();
+    expect(screen.getByText("6/10")).toBeInTheDocument();
+    expect(screen.getByText("6 finished · 1 flagged annotation")).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "6 of 10 images finished" })).toBeInTheDocument();
     expect(screen.getByText("1 flag remains")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "First image checklist" })).not.toBeInTheDocument();
     expect(window.location.pathname).toBe(`/projects/${PROJECT_ID}`);
@@ -682,7 +685,7 @@ describe("ProjectRouter", () => {
 function progressResponse() {
   return {
     dataset_version_id: VERSION_ID,
-    images: { total: 10 },
+    images: { total: 10, finished: 6 },
     annotations: { total: 20, decided: 15 },
     identity: {
       accepted_products: 12,
@@ -697,7 +700,7 @@ function progressResponse() {
 function emptyProgressResponse() {
   return {
     dataset_version_id: VERSION_ID,
-    images: { total: 0 },
+    images: { total: 0, finished: 0 },
     annotations: { total: 0, decided: 0 },
     identity: {
       accepted_products: 0,

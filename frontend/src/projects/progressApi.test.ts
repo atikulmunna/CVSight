@@ -10,7 +10,7 @@ describe("project progress API", () => {
 
     await expect(loadProjectProgress(VERSION_ID, fetcher)).resolves.toEqual({
       datasetVersionId: VERSION_ID,
-      images: { total: 10 },
+      images: { total: 10, finished: 6 },
       annotations: { total: 20, decided: 15 },
       identity: {
         acceptedProducts: 12,
@@ -18,7 +18,7 @@ describe("project progress API", () => {
         unknownProducts: 2,
         unassignedProducts: 1,
       },
-      qa: { reviewedImages: 4, flaggedAnnotations: 1 },
+      qa: { flaggedAnnotations: 1 },
     });
     expect(fetcher).toHaveBeenCalledWith(
       `/api/dataset-versions/${VERSION_ID}/progress`,
@@ -60,7 +60,7 @@ describe("project progress API", () => {
 function progressBody() {
   return {
     dataset_version_id: VERSION_ID,
-    images: { total: 10 },
+    images: { total: 10, finished: 6 },
     annotations: { total: 20, decided: 15 },
     identity: {
       accepted_products: 12,

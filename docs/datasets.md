@@ -94,9 +94,10 @@ GET /api/dataset-versions/{version_id}/progress
 ```
 
 The summary reports box decisions, known, Unknown, and unassigned accepted product
-identities, reviewed images, and flagged annotations. Open versions use current
-annotation revisions. Frozen versions use their immutable snapshot, so later edits
-cannot change released progress.
+identities, finished images, and flagged annotations. As for sign-off, an image is
+finished once it is marked reviewed or was imported with verified labels. Open versions
+use current annotation revisions. Frozen versions use their immutable snapshot, so later
+edits cannot change released progress.
 
 ## Project versions and releases
 
