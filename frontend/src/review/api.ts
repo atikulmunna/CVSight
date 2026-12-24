@@ -1,4 +1,7 @@
-import { isAnnotationClass, type AnnotationClass } from "../canvas/model";
+import { isAnnotationClass, skuLabel, type AnnotationClass } from "../canvas/model";
+
+// The most boxes the server approves in one request.
+export const MAX_BULK_APPROVALS = 500;
 
 export type ReviewRiskCode =
   | "annotation_flagged"
@@ -27,6 +30,8 @@ export type ReviewItem = {
   skuName: string | null;
   riskScore: number;
   riskReasons: ReviewRiskReason[];
+  // Flagged boxes and hard pairs, which a bulk approval refuses.
+  needsOwnDecision: boolean;
   resolved: boolean;
 };
 
@@ -137,6 +142,35 @@ export async function submitReviewDecision(
   }
 }
 
+// Approves every box at the revision the reviewer saw, or none when one of them changed.
+export async function approveReviewItems(
+  datasetVersionId: string,
+  items: ReviewItem[],
+  fetcher: Fetcher = fetch,
+): Promise<void> {
+  requireUuid(datasetVersionId);
+  const response = await fetcher(
+    `/api/dataset-versions/${encodeURIComponent(datasetVersionId)}/review-items/bulk-approval`,
+    {
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        items: items.map((item) => ({
+          annotation_id: item.annotationId,
+          expected_revision: item.annotationRevision,
+        })),
+      }),
+    },
+  );
+  const body = await responseBody(response);
+  if (!response.ok) {
+    throw requestError(response.status, body);
+  }
+}
+
 // The count is the number of unfinished photos the reviewer saw and chose to leave out.
 // The server refuses it when that number has changed since.
 export async function signOffReview(
@@ -180,6 +214,10 @@ export async function loadSkuLineup(
     throw requestError(response.status, body);
   }
   return parseLineup(body);
+}
+
+export function reviewItemLabel(item: ReviewItem): string {
+  return skuLabel({ ...item, sku: item.skuName ?? "" });
 }
 
 // A crop of the exact revision under review, so it matches what the reviewer decides on.
@@ -267,6 +305,7 @@ function parseItem(value: unknown): ReviewItem {
     skuName: data.sku_name === null ? null : requiredString(data.sku_name),
     riskScore: nonNegativeInteger(data.risk_score),
     riskReasons: data.risk_reasons.map(parseReason),
+    needsOwnDecision: requiredBoolean(data.needs_own_decision),
     resolved: requiredBoolean(data.resolved),
   };
 }

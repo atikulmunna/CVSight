@@ -14,12 +14,15 @@ from shelfsight_api.auth import ReviewerActor
 from shelfsight_api.data_model import StaleAnnotationRevisionError
 from shelfsight_api.database import get_engine
 from shelfsight_api.review_service import (
+    MAX_BULK_APPROVALS,
     ReviewAnnotationNotFoundError,
+    ReviewNeedsOwnDecisionError,
     ReviewSignoffBlockedError,
     ReviewSignoffEmptyError,
     ReviewSignoffUnfinishedError,
     ReviewVersionFrozenError,
     ReviewVersionNotFoundError,
+    approve_review_items,
     list_review_queue,
     list_sku_lineup,
     record_review_decision,
@@ -71,6 +74,8 @@ class ReviewItemResponse(BaseModel):
     source: Literal["model", "human", "propagated", "imported"]
     risk_score: int
     risk_reasons: list[ReviewRiskReasonResponse]
+    # True for flagged boxes and hard pairs, which a bulk approval refuses.
+    needs_own_decision: bool
     resolved: bool
     decision: ReviewDecisionRecordResponse | None
 
@@ -125,6 +130,21 @@ class ReviewDecisionRequest(BaseModel):
 class ReviewDecisionResponse(BaseModel):
     annotation: AnnotationResponse
     decision: ReviewDecisionRecordResponse
+
+
+class BulkApprovalItem(BaseModel):
+    annotation_id: UUID
+    expected_revision: PositiveInt
+
+
+class BulkApprovalRequest(BaseModel):
+    items: Annotated[
+        list[BulkApprovalItem], Field(min_length=1, max_length=MAX_BULK_APPROVALS)
+    ]
+
+
+class BulkApprovalResponse(BaseModel):
+    approved_count: int
 
 
 class SkuLineupSkuResponse(BaseModel):
@@ -225,6 +245,29 @@ def review_decision(
 
 
 @router.post(
+    "/dataset-versions/{dataset_version_id}/review-items/bulk-approval",
+    response_model=BulkApprovalResponse,
+)
+def review_bulk_approval(
+    dataset_version_id: UUID,
+    request: BulkApprovalRequest,
+    actor: ReviewerActor,
+) -> BulkApprovalResponse:
+    try:
+        with get_engine().begin() as connection:
+            approved_count = approve_review_items(
+                connection,
+                dataset_version_id,
+                {item.annotation_id: item.expected_revision for item in request.items},
+                actor,
+            )
+        return BulkApprovalResponse(approved_count=approved_count)
+    except Exception as error:
+        _raise_review_error(error)
+        raise
+
+
+@router.post(
     "/dataset-versions/{dataset_version_id}/review-signoff",
     response_model=ReviewSignoffResponse,
 )
@@ -276,6 +319,12 @@ def _raise_review_error(error: Exception) -> None:
         raise api_error(
             status.HTTP_409_CONFLICT,
             "review_version_frozen",
+            str(error),
+        ) from error
+    if isinstance(error, ReviewNeedsOwnDecisionError):
+        raise api_error(
+            status.HTTP_409_CONFLICT,
+            "review_needs_own_decision",
             str(error),
         ) from error
     if isinstance(error, ReviewSignoffBlockedError):
