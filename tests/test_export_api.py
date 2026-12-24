@@ -24,9 +24,9 @@ from shelfsight_api.export_service import (
     ExportVersionNotFrozenError,
     InvalidExportArchiveError,
     SnapshotData,
-    _unique_sku_names,
     read_detection_export,
     read_recognition_export,
+    unique_sku_names,
     validate_export_archive,
     write_dataset_export,
     write_detection_export,
@@ -443,7 +443,7 @@ def test_sku_names_get_a_suffix_only_when_namesakes_share_an_export(
         first: {"id": first, "name": "Cola", "upc": "012345678905"},
         second: {"id": second, "name": "Cola ", "upc": None},
     }
-    names = _unique_sku_names({str(first), str(second)}, catalog)
+    names = unique_sku_names({str(first), str(second)}, catalog)
     assert names == {str(first): "Cola (012345678905)", str(second): f"Cola ({str(second)[:8]})"}
 
 

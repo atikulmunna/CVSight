@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 SPLITS = ("train", "valid", "test")
+DEFAULT_SPLIT = "70,20,10"
 # Photos sharing any of these values stay in one split, the boundary the training
 # preparation enforces, so a near-identical shelf photo is never tested on its own twin.
 SPLIT_BOUNDARY_KEYS = ("near_duplicate_group", "capture_session_id", "store_id", "fixture_id")
