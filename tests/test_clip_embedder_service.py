@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import hashlib
 import io
 import json
@@ -139,6 +140,28 @@ def test_the_service_refuses_what_it_cannot_embed(
     # A 4xx answer tells the worker that trying again does not help.
     assert response.status_code == 422
     assert response.json()["detail"]["code"] == code
+
+
+def test_a_problem_of_the_server_is_not_blamed_on_the_photo() -> None:
+    def predictor(image_path: Path, request: EmbedRequest) -> Sequence[float]:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    client = TestClient(
+        create_app(ClipImageEmbedderAdapter(predictor, PROVENANCE)), raise_server_exceptions=False
+    )
+    full_disk = client.post(
+        "/v1/execute",
+        data={"request": json.dumps(embed_request())},
+        files={"image": ("image", b"photo")},
+    )
+    unstored_upload = client.post(
+        "/v1/execute",
+        content=b"cut off",
+        headers={"Content-Type": "multipart/form-data; boundary=part"},
+    )
+
+    # The worker tries again after a 5xx answer, and never after a 4xx.
+    assert (full_disk.status_code, unstored_upload.status_code) == (500, 503)
 
 
 def test_the_model_takes_one_crop_at_a_time(tmp_path: Path) -> None:

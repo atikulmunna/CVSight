@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Annotated, Any
 
-from fastapi import FastAPI, Form, HTTPException, UploadFile, status
+from fastapi import FastAPI, Form, HTTPException, Request, Response, UploadFile, status
 from pydantic import ValidationError
 
 from shelfsight_api.model_adapters import ModelAdapter
@@ -19,6 +19,12 @@ def create_app(embedder: ModelAdapter) -> FastAPI:
     app = FastAPI(title="CVSight image embedder", docs_url=None, redoc_url=None, openapi_url=None)
     # The model uses every processor core for one crop, so crops go one at a time.
     model_lock = threading.Lock()
+
+    # FastAPI answers 400 when it cannot store an upload. The worker always sends a complete
+    # one, so the cause is here, and the worker should try again.
+    @app.exception_handler(status.HTTP_400_BAD_REQUEST)
+    def upload_not_stored(_request: Request, _error: Exception) -> Response:
+        return Response(status_code=status.HTTP_503_SERVICE_UNAVAILABLE)
 
     @app.get("/v1/health")
     def health() -> dict[str, str]:
@@ -40,7 +46,10 @@ def create_app(embedder: ModelAdapter) -> FastAPI:
                 with model_lock:
                     return embedder.execute(embed_request, photo)
             except OSError as error:
-                # Pillow's error for a file that is damaged or no photo at all.
+                # Pillow gives no error number for a damaged photo. One with a number is the
+                # server's own problem, such as a full disk, and worth another try.
+                if error.errno is not None:
+                    raise
                 raise _refusal("invalid_image") from error
 
     return app

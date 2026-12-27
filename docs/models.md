@@ -117,12 +117,14 @@ SHELFSIGHT_EMBEDDER_RUNTIME_URL=http://embedder:8094
 Then start the model first, and give the worker its address once it is ready:
 
 ```sh
-docker compose up -d --build --wait embedder
+docker compose build
+docker compose up -d --wait embedder
 docker compose up -d
 ```
 
-The first command returns when the model is ready. In the other order, jobs that are
-already waiting would fail while the model downloads. A job gives up after three failed
+The second command returns when the model is ready. If a slow download makes it report the
+service as unhealthy, the download still goes on, so run it again. In the other order,
+jobs that are already waiting would fail while the model downloads. A job gives up after three failed
 attempts in a few seconds, for example during a restart of the service, and an owner can
 then retry it on the Jobs page.
 
@@ -142,8 +144,9 @@ uv pip install --python .venv-embedder --torch-backend cpu \
 .venv-embedder/bin/python -m runtimes.clip_embedder --model-root clip-local --download
 ```
 
-On Windows, Python is at `.venv-embedder\Scripts\python.exe`. Then set `SHELFSIGHT_EMBEDDER_RUNTIME_URL=http://127.0.0.1:8094` for the worker. The
-service has no sign-in, so keep it on an address that only the worker reaches.
+On Windows, Python is at `.venv-embedder\Scripts\python.exe`. Then set
+`SHELFSIGHT_EMBEDDER_RUNTIME_URL=http://127.0.0.1:8094` for the worker. The service has no
+sign-in, so keep it on an address that only the worker reaches.
 
 A worker that has PyTorch and Transformers can also load CLIP itself, on a CUDA GPU if
 there is one:
