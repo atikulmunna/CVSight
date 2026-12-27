@@ -20,9 +20,11 @@ RUN apt-get update \
     && python -m pip uninstall --yes pip
 
 COPY --from=build /opt/venv /opt/venv
+# Hugging Face's Xet downloader needs a cache in the home folder, which is not writable here.
 ENV PATH=/opt/venv/bin:$PATH \
     PYTHONUNBUFFERED=1 \
-    HF_HUB_DISABLE_TELEMETRY=1
+    HF_HUB_DISABLE_TELEMETRY=1 \
+    HF_HUB_DISABLE_XET=1
 WORKDIR /app
 COPY LICENSE ./
 COPY shelfsight_api shelfsight_api

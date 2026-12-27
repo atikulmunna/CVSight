@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import importlib
 import json
+import logging
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -20,6 +21,8 @@ from shelfsight_api.model_contract import (
     RefineRequest,
     RetrieveRequest,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class ModelAdapter(Protocol):
@@ -533,6 +536,7 @@ def load_clip_image_embedder_adapter(
             retryable=False,
         ) from error
     device = "cuda" if torch.cuda.is_available() else "cpu"
+    logger.warning("CLIP runs on the %s", "GPU" if device == "cuda" else "CPU")
 
     processor = transformers.CLIPImageProcessor.from_pretrained(
         model_root,

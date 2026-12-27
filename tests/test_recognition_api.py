@@ -19,6 +19,14 @@ from shelfsight_api.model_contract import (
     EmbedRequest,
     SkuReferenceEmbeddingTarget,
 )
+from shelfsight_api.model_runtime import (
+    CLIP_MODEL_ROOT_ENV,
+    DETECTOR_RUNTIME_URL_ENV,
+    EMBEDDER_RUNTIME_URL_ENV,
+    RFDETR_CHECKPOINT_ENV,
+    SAM3_CHECKPOINT_ENV,
+    configured_model_job_definitions,
+)
 from shelfsight_api.model_service import (
     ModelService,
     ResolvedModelImage,
@@ -192,6 +200,43 @@ def test_async_gallery_and_crop_embeddings_return_grouped_candidates(
         == T005_RECOGNITION_PROFILE.model_provenance.model_version
         for row in stored
     )
+
+
+def test_a_worker_with_an_image_model_service_embeds_photos_and_references(
+    database_engine: Engine,
+    recognition_target: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    for name in (RFDETR_CHECKPOINT_ENV, SAM3_CHECKPOINT_ENV, CLIP_MODEL_ROOT_ENV):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv(DETECTOR_RUNTIME_URL_ENV, "http://detector:8100")
+    monkeypatch.setenv(EMBEDDER_RUNTIME_URL_ENV, "http://embedder:8094")
+    monkeypatch.setattr("shelfsight_api.model_runtime.get_engine", lambda: database_engine)
+    monkeypatch.setattr("shelfsight_api.model_runtime.get_media_root", lambda: tmp_path)
+    monkeypatch.setattr(
+        "shelfsight_api.model_runtime.HttpModelAdapter",
+        lambda url: ClipImageEmbedderAdapter(
+            RecognitionPredictor(recognition_target["vectors"]),
+            T005_RECOGNITION_PROFILE.model_provenance,
+        ),
+    )
+    names = [str(recognition_target["image_id"])]
+    names += [f"reference-{reference_id}" for reference_id in recognition_target["reference_ids"]]
+    (tmp_path / "canonical").mkdir()
+    for name in names:
+        (tmp_path / "canonical" / f"{name}.png").write_bytes(b"photo")
+
+    recognition_target["worker"] = JobWorker(
+        database_engine, "recognition-worker", configured_model_job_definitions()
+    )
+    _queue_and_embed_current_gallery(recognition_target)
+
+    with database_engine.connect() as connection:
+        subjects = connection.execute(
+            select(embeddings.c.subject_type).order_by(embeddings.c.subject_type)
+        ).scalars().all()
+    assert subjects == ["annotation", "sku_reference", "sku_reference", "sku_reference"]
 
 
 def test_new_reference_blocks_partial_gallery_until_embedded(

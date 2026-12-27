@@ -16,8 +16,9 @@ remain governed by their own licenses, and bundling them does not change those t
 The public source release contains application code, migrations, tests, PowerShell and
 POSIX shell operator scripts, container build files, the optional SAM 3 smart box
 service source, the optional CLIP image model service source, documentation, the CVSight
-logo, and a generated demonstration shelf image. It does not contain customer shelf imagery, benchmark datasets, annotations,
-database dumps, model checkpoints, training exports, or local evaluation reports.
+logo, and a generated demonstration shelf image. It does not contain customer shelf
+imagery, benchmark datasets, annotations, database dumps, model checkpoints, training
+exports, or local evaluation reports.
 
 The release license gate rejects common model, dataset, and archive suffixes in tracked
 or otherwise shippable files. Local data, model evidence, planning documents, backups,

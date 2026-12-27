@@ -8,7 +8,6 @@ from tempfile import TemporaryDirectory
 from typing import Annotated, Any
 
 from fastapi import FastAPI, Form, HTTPException, UploadFile, status
-from PIL import UnidentifiedImageError
 from pydantic import ValidationError
 
 from shelfsight_api.model_adapters import ModelAdapter
@@ -40,7 +39,8 @@ def create_app(embedder: ModelAdapter) -> FastAPI:
             try:
                 with model_lock:
                     return embedder.execute(embed_request, photo)
-            except UnidentifiedImageError as error:
+            except OSError as error:
+                # Pillow's error for a file that is damaged or no photo at all.
                 raise _refusal("invalid_image") from error
 
     return app

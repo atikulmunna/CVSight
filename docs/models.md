@@ -107,22 +107,31 @@ Propagate and SKU candidates compare products by CLIP embeddings, which the work
 computes in `embed` jobs. The model is optional and off by default. Without it those jobs
 wait, and everything else works as usual.
 
-With `compose.yaml`, add two lines to `.env` and run `docker compose up -d --build`:
+With `compose.yaml`, add two lines to `.env`:
 
 ```sh
 COMPOSE_PROFILES=embedder
 SHELFSIGHT_EMBEDDER_RUNTIME_URL=http://embedder:8094
 ```
 
-This starts `runtimes/clip_embedder`, a service that only the worker can reach. It needs
-no GPU: one crop takes a fraction of a second on a CPU, and the service uses about 1.2 GB
-of memory. The first start downloads the pinned model (about 600 MB) from Hugging Face
-into its own volume and refuses files that do not match the pinned T005 SHA-256
-fingerprint. After that it needs no internet access. Photos never leave the host.
+Then start the model first, and give the worker its address once it is ready:
 
-Wait until `docker compose ps` shows the service as healthy before queueing crops. A job
-gives up after three failed attempts in a few seconds, and an owner can then retry it on
-the Jobs page.
+```sh
+docker compose up -d --build --wait embedder
+docker compose up -d
+```
+
+The first command returns when the model is ready. In the other order, jobs that are
+already waiting would fail while the model downloads. A job gives up after three failed
+attempts in a few seconds, for example during a restart of the service, and an owner can
+then retry it on the Jobs page.
+
+The service is `runtimes/clip_embedder`. It publishes no port and needs no GPU: one crop
+takes a fraction of a second on a CPU, and the service uses about 1.2 GB of memory. The
+first start downloads the pinned model (about 600 MB) from Hugging Face into its own
+volume. Weights that do not match the pinned T005 SHA-256 fingerprint are never used but
+downloaded again. After that the service needs no internet access. Photos never leave the
+host.
 
 To run the service without Docker, use an environment of its own:
 
@@ -133,7 +142,7 @@ uv pip install --python .venv-embedder --torch-backend cpu \
 .venv-embedder/bin/python -m runtimes.clip_embedder --model-root clip-local --download
 ```
 
-Then set `SHELFSIGHT_EMBEDDER_RUNTIME_URL=http://127.0.0.1:8094` for the worker. The
+On Windows, Python is at `.venv-embedder\Scripts\python.exe`. Then set `SHELFSIGHT_EMBEDDER_RUNTIME_URL=http://127.0.0.1:8094` for the worker. The
 service has no sign-in, so keep it on an address that only the worker reaches.
 
 A worker that has PyTorch and Transformers can also load CLIP itself, on a CUDA GPU if
