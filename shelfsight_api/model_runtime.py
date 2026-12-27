@@ -40,6 +40,7 @@ SAM3_CHECKPOINT_ENV = "SHELFSIGHT_SAM3_CHECKPOINT"
 SAM3_VERSION_ENV = "SHELFSIGHT_SAM3_VERSION"
 CLIP_MODEL_ROOT_ENV = "SHELFSIGHT_CLIP_MODEL_ROOT"
 DETECTOR_RUNTIME_URL_ENV = "SHELFSIGHT_DETECTOR_RUNTIME_URL"
+EMBEDDER_RUNTIME_URL_ENV = "SHELFSIGHT_EMBEDDER_RUNTIME_URL"
 DETECTOR_ROLE = "known_sku_detector"
 
 
@@ -50,10 +51,13 @@ def configured_model_job_definitions() -> dict[str, JobDefinition]:
     refiner_checkpoint = os.environ.get(SAM3_CHECKPOINT_ENV, "").strip()
     clip_model_root = os.environ.get(CLIP_MODEL_ROOT_ENV, "").strip()
     detector_runtime_url = os.environ.get(DETECTOR_RUNTIME_URL_ENV, "").strip()
+    embedder_runtime_url = os.environ.get(EMBEDDER_RUNTIME_URL_ENV, "").strip()
     if detector_runtime_url and detector_checkpoint:
         raise ValueError(
             f"set {DETECTOR_RUNTIME_URL_ENV} or {RFDETR_CHECKPOINT_ENV}, not both"
         )
+    if embedder_runtime_url and clip_model_root:
+        raise ValueError(f"set {EMBEDDER_RUNTIME_URL_ENV} or {CLIP_MODEL_ROOT_ENV}, not both")
     # A runtime reached over HTTP holds no model in this process, so it is not counted
     # against the one-GPU-model-per-worker rule.
     configured_models = [
@@ -82,13 +86,17 @@ def configured_model_job_definitions() -> dict[str, JobDefinition]:
         )
         operations.append("refine")
 
+    embedder: ModelAdapter | None = None
     if clip_model_root:
-        clip_adapter = load_clip_image_embedder_adapter(
+        embedder = load_clip_image_embedder_adapter(
             Path(clip_model_root),
             T005_RECOGNITION_PROFILE.model_provenance,
         )
-        adapters["recognition_embedder"] = clip_adapter
-        adapters["propagation_embedder"] = clip_adapter
+    elif embedder_runtime_url:
+        embedder = HttpModelAdapter(embedder_runtime_url)
+    if embedder is not None:
+        adapters["recognition_embedder"] = embedder
+        adapters["propagation_embedder"] = embedder
         operations.append("embed")
 
     # Evaluation calls the model service an owner names on the Models page, so it needs
@@ -99,7 +107,7 @@ def configured_model_job_definitions() -> dict[str, JobDefinition]:
     engine = get_engine()
     image_resolver = (
         database_embedding_image_resolver(engine, get_media_root())
-        if clip_model_root
+        if "embed" in operations
         else database_image_resolver(engine, get_media_root())
     )
     definitions = model_job_definitions(

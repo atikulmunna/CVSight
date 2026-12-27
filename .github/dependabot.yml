@@ -30,6 +30,7 @@ updates:
   - package-ecosystem: docker
     directories:
       - /docker/api
+      - /docker/embedder
       - /docker/postgres
       - /docker/web
     schedule:

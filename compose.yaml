@@ -79,11 +79,33 @@ services:
       <<: *api-environment
       # Optional: a detector runtime the worker reaches over HTTP.
       SHELFSIGHT_DETECTOR_RUNTIME_URL: ${SHELFSIGHT_DETECTOR_RUNTIME_URL:-}
+      # Optional: the image model below, reached as http://embedder:8094.
+      SHELFSIGHT_EMBEDDER_RUNTIME_URL: ${SHELFSIGHT_EMBEDDER_RUNTIME_URL:-}
     volumes:
       - storage:/data
     depends_on:
       migrate:
         condition: service_completed_successfully
+    logging: *logging
+
+  # Optional: the image model behind Propagate. COMPOSE_PROFILES=embedder in .env turns it
+  # on. Only the worker reaches it, so it publishes no port.
+  embedder:
+    profiles: ["embedder"]
+    build:
+      context: .
+      dockerfile: docker/embedder/Dockerfile
+    image: cvsight-embedder:0.3.0
+    restart: unless-stopped
+    volumes:
+      - embedder_model:/model
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8094/v1/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      # The first start downloads about 600 MB.
+      start_period: 15m
     logging: *logging
 
   web:
@@ -115,6 +137,8 @@ volumes:
   database:
   # Managed media lives in /data/media. Imports come from ./import-local instead.
   storage:
+  # The downloaded image model; losing it only means downloading it again.
+  embedder_model:
   # Caddy keeps its certificates here; losing them only means reissuing.
   caddy_data:
   caddy_config:

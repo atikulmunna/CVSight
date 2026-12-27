@@ -101,16 +101,52 @@ This worker claims `refine` jobs. It accepts one positive normalized box prompt,
 supported by the tested SAM image API, and returns the valid result with the greatest
 overlap with the hint. It does not expose point prompts or persist masks.
 
-The optional T005 CLIP baseline runs in its own worker process:
+### Image model
+
+Propagate and SKU candidates compare products by CLIP embeddings, which the worker
+computes in `embed` jobs. The model is optional and off by default. Without it those jobs
+wait, and everything else works as usual.
+
+With `compose.yaml`, add two lines to `.env` and run `docker compose up -d --build`:
+
+```sh
+COMPOSE_PROFILES=embedder
+SHELFSIGHT_EMBEDDER_RUNTIME_URL=http://embedder:8094
+```
+
+This starts `runtimes/clip_embedder`, a service that only the worker can reach. It needs
+no GPU: one crop takes a fraction of a second on a CPU, and the service uses about 1.2 GB
+of memory. The first start downloads the pinned model (about 600 MB) from Hugging Face
+into its own volume and refuses files that do not match the pinned T005 SHA-256
+fingerprint. After that it needs no internet access. Photos never leave the host.
+
+Wait until `docker compose ps` shows the service as healthy before queueing crops. A job
+gives up after three failed attempts in a few seconds, and an owner can then retry it on
+the Jobs page.
+
+To run the service without Docker, use an environment of its own:
+
+```sh
+uv venv --python 3.13 .venv-embedder
+uv pip install --python .venv-embedder --torch-backend cpu \
+  -r runtimes/clip_embedder/requirements.txt
+.venv-embedder/bin/python -m runtimes.clip_embedder --model-root clip-local --download
+```
+
+Then set `SHELFSIGHT_EMBEDDER_RUNTIME_URL=http://127.0.0.1:8094` for the worker. The
+service has no sign-in, so keep it on an address that only the worker reaches.
+
+A worker that has PyTorch and Transformers can also load CLIP itself, on a CUDA GPU if
+there is one:
 
 ```text
 SHELFSIGHT_CLIP_MODEL_ROOT=path/to/openai-clip-vit-base-patch32-snapshot
 ```
 
 The directory must contain `config.json`, `preprocessor_config.json`, and
-`pytorch_model.bin`. The weights must match the pinned T005 SHA-256 fingerprint.
-RF-DETR, SAM, and CLIP configuration are mutually exclusive in one worker process so
-GPU models do not contend for the measured device memory.
+`pytorch_model.bin`. The weights must match the same fingerprint. RF-DETR, SAM, and CLIP
+checkpoints are mutually exclusive in one worker process so GPU models do not contend
+for the measured device memory. Services reached over HTTP do not count.
 
 ## Pre-labeling
 

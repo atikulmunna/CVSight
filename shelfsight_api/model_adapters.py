@@ -532,12 +532,7 @@ def load_clip_image_embedder_adapter(
             "CLIP runtime is unavailable",
             retryable=False,
         ) from error
-    if not torch.cuda.is_available():
-        raise AdapterExecutionError(
-            "model_device_unavailable",
-            "CLIP requires an available CUDA device",
-            retryable=True,
-        )
+    device = "cuda" if torch.cuda.is_available() else "cpu"
 
     processor = transformers.CLIPImageProcessor.from_pretrained(
         model_root,
@@ -546,7 +541,7 @@ def load_clip_image_embedder_adapter(
     model = transformers.CLIPVisionModelWithProjection.from_pretrained(
         model_root,
         local_files_only=True,
-    ).to("cuda")
+    ).to(device)
     model.eval()
 
     def predict(path: Path, request: EmbedRequest) -> Sequence[float]:
@@ -558,11 +553,12 @@ def load_clip_image_embedder_adapter(
             inputs = processor(images=[image], return_tensors="pt")
         finally:
             image.close()
-        pixel_values = inputs["pixel_values"].to("cuda")
-        with torch.inference_mode(), torch.autocast("cuda", dtype=torch.float16):
+        pixel_values = inputs["pixel_values"].to(device)
+        # Half precision is only faster on a GPU.
+        half_precision = torch.autocast("cuda", dtype=torch.float16, enabled=device == "cuda")
+        with torch.inference_mode(), half_precision:
             features = model(pixel_values=pixel_values).image_embeds
             normalized = torch.nn.functional.normalize(features.float(), dim=1)
-        torch.cuda.synchronize()
         values = normalized[0].cpu().tolist()
         return [float(value) for value in values]
 
