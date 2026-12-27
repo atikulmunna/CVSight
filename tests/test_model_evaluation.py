@@ -2,7 +2,11 @@ from __future__ import annotations
 
 import io
 import json
+import os
+import subprocess
+import sys
 import threading
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -23,6 +27,7 @@ from shelfsight_api.data_model import (
     snapshot_dataset_version,
 )
 from shelfsight_api.export_service import SnapshotData
+from shelfsight_api.job_service import enqueue_job, get_job
 from shelfsight_api.model_evaluation import (
     EVALUATION_JOB_TYPE,
     EvaluationNotReadyError,
@@ -40,6 +45,7 @@ from shelfsight_api.models import (
     datasets,
     images,
     jobs,
+    worker_heartbeats,
 )
 from shelfsight_api.worker import JobExecutionError, JobWorker
 
@@ -347,6 +353,56 @@ def test_a_worker_evaluation_registers_the_served_model(
     assert entry["deployment_status"] == "candidate"
     assert entry["evaluation_dataset_version_id"] == release.version_id
     assert again["id"] == entry["id"]
+
+
+def test_the_worker_program_keeps_the_error_of_a_job(
+    database_engine: Engine,
+    release: Release,
+) -> None:
+    """Started with -m, as in production, the worker module exists twice."""
+    version_id = uuid4()
+    with database_engine.begin() as connection:
+        connection.execute(
+            insert(dataset_versions).values(id=version_id, dataset_id=release.dataset_id)
+        )
+        snapshot_dataset_version(connection, version_id)
+        job, _ = enqueue_job(
+            connection,
+            EVALUATION_JOB_TYPE,
+            f"program:{version_id}",
+            {
+                "dataset_version_id": str(version_id),
+                "runtime_url": "http://127.0.0.1:9",
+                "confidence_threshold": 0.3,
+            },
+            dataset_version_id=version_id,
+        )
+    worker = subprocess.Popen(
+        [sys.executable, "-m", "shelfsight_api.worker", "--worker-id", "worker-program"],
+        env={
+            **os.environ,
+            "SHELFSIGHT_DATABASE_URL": database_engine.url.render_as_string(hide_password=False),
+            "SHELFSIGHT_MEDIA_ROOT": str(release.media_root),
+        },
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        deadline = time.monotonic() + 30
+        while job["error_code"] is None and time.monotonic() < deadline:
+            time.sleep(0.1)
+            with database_engine.connect() as connection:
+                job = get_job(connection, job["id"])
+    finally:
+        worker.terminate()
+        worker.wait(timeout=30)
+        with database_engine.begin() as connection:
+            connection.execute(delete(jobs).where(jobs.c.id == job["id"]))
+            connection.execute(
+                delete(worker_heartbeats).where(worker_heartbeats.c.worker_id == "worker-program")
+            )
+
+    # Nothing to evaluate is final, so the job is not tried again.
+    assert (job["error_code"], job["state"]) == ("no_verified_products", "failed")
 
 
 def test_evaluations_need_a_web_address_and_a_signed_off_release(

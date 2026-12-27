@@ -727,6 +727,21 @@ describe("ProjectRouter", () => {
     expect(screen.getByText("Working version open")).toBeInTheDocument();
   });
 
+  it.each([
+    ["owner", "Background jobs"],
+    ["annotator", "Projects"],
+  ] as const)("opens the background jobs only for the owner: %s", async (role, heading) => {
+    window.history.replaceState({}, "", "/jobs");
+    stubProject();
+
+    render(<ProjectRouter currentUser={{ username: "someone", role }} onLogout={vi.fn()} />);
+
+    expect(await screen.findByRole("heading", { name: heading, level: 1 })).toBeInTheDocument();
+    expect(screen.queryAllByRole("link", { name: "Jobs" })).toHaveLength(
+      role === "owner" ? 1 : 0,
+    );
+  });
+
   it("handles a malformed project route without crashing", async () => {
     window.history.replaceState({}, "", "/projects/%ZZ/review");
     vi.stubGlobal(

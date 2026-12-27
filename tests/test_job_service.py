@@ -20,7 +20,7 @@ from shelfsight_api.job_service import (
     recover_expired_jobs,
 )
 from shelfsight_api.models import datasets, jobs, worker_heartbeats
-from shelfsight_api.worker import JobDefinition, JobReporter, JobWorker
+from shelfsight_api.worker import JobDefinition, JobExecutionError, JobReporter, JobWorker
 
 
 @pytest.fixture(autouse=True)
@@ -291,6 +291,58 @@ def test_unsupported_job_type_fails_once_without_leaking_details(
     assert final["attempt_count"] == 1
     assert final["error_code"] == "unsupported_job_type"
     assert final["error_summary"] == "job type is not registered"
+
+
+def test_the_worker_logs_why_a_job_failed_but_the_job_keeps_a_short_summary(
+    database_engine: Engine,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def crash(claim: JobClaim, reporter: JobReporter) -> dict[str, object]:
+        raise ZeroDivisionError("shelf height is 0")
+
+    def refuse(claim: JobClaim, reporter: JobReporter) -> dict[str, object]:
+        raise JobExecutionError(
+            "model_busy", "model is busy", retryable=False
+        ) from ConnectionError("connection refused by 10.0.0.7")
+
+    with database_engine.begin() as connection:
+        crashed, _ = enqueue_job(connection, "crash", "one", {}, max_attempts=1)
+        refused, _ = enqueue_job(connection, "refuse", "one", {}, max_attempts=1)
+    worker = JobWorker(
+        database_engine,
+        "worker-log",
+        {"crash": JobDefinition(run=crash), "refuse": JobDefinition(run=refuse)},
+    )
+
+    assert worker.run_once() and worker.run_once()
+
+    assert f"Job {crashed['id']} (crash) failed on attempt 1" in caplog.text
+    assert "ZeroDivisionError: shelf height is 0" in caplog.text
+    assert f"Job {refused['id']} (refuse) failed on attempt 1" in caplog.text
+    assert "connection refused by 10.0.0.7" in caplog.text
+    with database_engine.connect() as connection:
+        summaries = [get_job(connection, row["id"])["error_summary"] for row in (crashed, refused)]
+    assert summaries == ["job execution failed", "model is busy"]
+
+
+def test_a_job_that_fails_after_its_claim_was_lost_does_not_stop_the_worker(
+    database_engine: Engine,
+) -> None:
+    def lose_claim(claim: JobClaim, reporter: JobReporter) -> dict[str, object]:
+        with database_engine.begin() as connection:
+            connection.execute(update(jobs).where(jobs.c.id == claim.id).values(attempt_count=2))
+        raise RuntimeError("too late")
+
+    with database_engine.begin() as connection:
+        row, _ = enqueue_job(connection, "slow", "lost", {})
+    worker = JobWorker(database_engine, "worker-lost", {"slow": JobDefinition(run=lose_claim)})
+
+    assert worker.run_once() is True
+
+    with database_engine.connect() as connection:
+        job = get_job(connection, row["id"])
+    # The worker that took it over decides how it ends.
+    assert (job["state"], job["error_code"]) == ("running", None)
 
 
 def test_capability_filtered_worker_leaves_other_job_types_queued(

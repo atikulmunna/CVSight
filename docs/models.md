@@ -43,6 +43,8 @@ are not used.
 Job API routes:
 
 - `POST /api/jobs` creates or deduplicates work by job type and idempotency key.
+- `GET /api/jobs` returns how many jobs failed, run and wait, and up to 100 of each.
+- `POST /api/jobs/retry` queues up to 100 failed jobs again and returns how many it queued.
 - `GET /api/jobs/{job_id}` returns state, progress, bounded error summaries, and every
   attempt.
 - `POST /api/jobs/{job_id}/cancel` cancels queued work or requests cancellation of
@@ -60,6 +62,20 @@ them failed when their attempt limit is exhausted. Result writers and successful
 completion share one database transaction, so a failed commit cannot leave duplicated
 derived rows. Workers claim only job types they have registered, which lets detector
 and refiner workers share the queue without consuming each other's work.
+
+Owners see the same on the **Jobs** page at `/jobs`, linked at the top of the project
+pages: why each job failed, which photo it was for, whether a worker is running, and
+buttons to retry one job or all that are listed. A retried job gets at least one more
+attempt and keeps its earlier ones on record. A failed pre-label job adds no boxes once
+its photo was labeled another way, not even when that happens while the retry waits. An
+image matching job whose box changed since cannot be retried, as it would fail again.
+
+A job keeps only a short, safe error summary. The worker writes the full error to its own
+log, with the job's ID:
+
+```powershell
+docker compose logs worker
+```
 
 To register the selected RF-DETR detector in a worker environment that has RF-DETR,
 PyTorch, and CUDA available, set:

@@ -585,7 +585,7 @@ function PrelabelNotice({
     parts.push(`${alreadyQueued} were already queued.`);
   }
   if (failedEarlier > 0) {
-    parts.push(`${failedEarlier} failed on an earlier attempt and were not retried.`);
+    parts.push(`${failedEarlier} failed earlier. Retry them on the Jobs page.`);
   }
   if (rejected > 0) {
     parts.push(`${rejected} could not be queued.`);

@@ -117,6 +117,8 @@ def test_login_session_logout_and_audit(
             403,
         ),
         ("reviewer:test", "GET", "/api/jobs/11111111-1111-4111-8111-111111111111", 403),
+        ("reviewer:test", "GET", "/api/jobs", 403),
+        ("reviewer:test", "POST", "/api/jobs/retry", 403),
         ("annotator:test", "GET", "/api/model-registry", 403),
         (
             "annotator:test",

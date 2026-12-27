@@ -131,7 +131,7 @@ class _LeaseKeeper:
                 self._claim_lost.set()
                 return
             except Exception:
-                logger.warning("Job lease heartbeat failed")
+                logger.warning("Job lease heartbeat failed", exc_info=True)
                 self._claim_lost.set()
                 return
 
@@ -203,15 +203,14 @@ class JobWorker:
             pass
         except JobExecutionError as error:
             self._fail(claim, error)
-        except Exception:
-            self._fail(
-                claim,
-                JobExecutionError(
-                    "job_execution_failed",
-                    "job execution failed",
-                    retryable=True,
-                ),
+        except Exception as error:
+            failure = JobExecutionError(
+                "job_execution_failed",
+                "job execution failed",
+                retryable=True,
             )
+            failure.__cause__ = error
+            self._fail(claim, failure)
         finally:
             lease_keeper.stop()
             with self._engine.begin() as connection:
@@ -227,14 +226,26 @@ class JobWorker:
             record_worker_heartbeat(connection, self._worker_id, "stopping")
 
     def _fail(self, claim: JobClaim, error: JobExecutionError) -> None:
-        with self._engine.begin() as connection:
-            fail_job(
-                connection,
-                claim,
-                error.code,
-                error.summary,
-                retryable=error.retryable,
-            )
+        # The job keeps only a short, safe summary. What really happened goes to this log.
+        logger.warning(
+            "Job %s (%s) failed on attempt %d: %s",
+            claim.id,
+            claim.job_type,
+            claim.attempt,
+            error.summary,
+            exc_info=error.__cause__,
+        )
+        try:
+            with self._engine.begin() as connection:
+                fail_job(
+                    connection,
+                    claim,
+                    error.code,
+                    error.summary,
+                    retryable=error.retryable,
+                )
+        except JobClaimLostError:
+            logger.warning("Job %s was taken over before its failure was saved", claim.id)
 
 
 def run_worker(
@@ -256,6 +267,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Run the ShelfSight job worker")
     parser.add_argument("--worker-id", required=True)
     arguments = parser.parse_args()
+    logging.basicConfig(format="%(asctime)s %(levelname)s %(message)s")
     stopped = threading.Event()
 
     def request_stop(_signal_number: int, _frame: object) -> None:
@@ -297,4 +309,8 @@ def _validate_result(result: Mapping[str, Any]) -> None:
 
 
 if __name__ == "__main__":
-    main()
+    # Started with -m, this file is a second copy of the module, with its own
+    # JobExecutionError. Jobs raise the one of the importable module, so run that.
+    from shelfsight_api.worker import main as run_main
+
+    run_main()

@@ -442,6 +442,12 @@ code {
   font-weight: 600;
 }
 
+.projects-session a,
+.jobs-name a {
+  color: var(--ink);
+  text-underline-offset: 2px;
+}
+
 .projects-session button {
   min-height: 34px;
 }
@@ -6594,6 +6600,70 @@ kbd {
   display: flex;
   gap: 10px;
   align-items: center;
+}
+
+.jobs-notice {
+  margin-top: 16px;
+  padding: 10px 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-size: 14px;
+}
+
+.jobs-notice.is-error {
+  color: var(--danger);
+}
+
+.jobs-workers {
+  margin-top: 16px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.jobs-section {
+  margin-top: 28px;
+}
+
+.jobs-section-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 34px;
+}
+
+.jobs-section-heading h2 {
+  font-size: 20px;
+}
+
+.jobs-section > p {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.jobs-section .project-list {
+  width: 100%;
+  margin: 12px 0 0;
+}
+
+.jobs-section:last-child {
+  padding-bottom: 48px;
+}
+
+.jobs-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  overflow-wrap: anywhere;
+}
+
+.jobs-name code {
+  color: var(--muted);
+  font-size: 12px;
 }
 
 .prelabel-notice {
