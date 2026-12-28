@@ -8,9 +8,14 @@ updates:
     groups:
       python-minor-and-patch:
         update-types: [minor, patch]
+    # The optional FiftyOne environment needs an older FastAPI than the lock file holds,
+    # so raise a minimum version only when a release needs it.
+    versioning-strategy: increase-if-necessary
+    # The license audit approves one FiftyOne release, so a new one is its own change.
     # SQLAlchemy 2.1 types result rows differently, which needs annotations across the
     # data layer before strict mypy passes. Take it as its own change.
     ignore:
+      - dependency-name: fiftyone
       - dependency-name: sqlalchemy
         versions: [">=2.1"]
 
@@ -21,6 +26,10 @@ updates:
     groups:
       frontend-minor-and-patch:
         update-types: [minor, patch]
+    # These types describe the Node version the project runs on, so they move with it.
+    ignore:
+      - dependency-name: "@types/node"
+        update-types: [version-update:semver-major]
 
   - package-ecosystem: github-actions
     directory: /

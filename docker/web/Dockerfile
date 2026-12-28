@@ -7,7 +7,7 @@ COPY frontend/ ./
 RUN npm run build
 
 # Custom Caddy: the standard modules plus sign-in rate limiting, built with a patched Go.
-FROM golang:1.26.12-alpine@sha256:4d2cf55d41880773be5cf6ad35fbdd53d3555d44e476a7892594482eac973bbe AS caddy
+FROM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS caddy
 RUN apk add --no-cache git
 WORKDIR /src
 COPY docker/web/caddy/main.go ./
@@ -21,9 +21,8 @@ RUN go mod init cvsight/caddy \
     && go mod tidy \
     && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /caddy .
 
-# No official 2.11.9 image is published yet. Only this stage's files outlast the build,
-# and the binary above replaces the one it ships.
-FROM caddy:2.11.4-alpine@sha256:6aeddd44c3078b0f9a35206472a11420648a79c184603ef95957d0a20044cb2b
+# Only this stage's files outlast the build, and the binary above replaces the one it ships.
+FROM caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
 RUN apk upgrade --no-cache
 COPY --from=caddy /caddy /usr/bin/caddy
 COPY docker/web/Caddyfile /etc/caddy/Caddyfile

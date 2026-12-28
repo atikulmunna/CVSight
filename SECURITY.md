@@ -111,6 +111,9 @@ than trusting a locally cached build.
 The `security` workflow runs the same gate every Monday, so a new advisory fails a run
 even when nothing has changed in the repository.
 
+On 2026-12-28 the deployment images moved to the current Python 3.13 image, uv 0.14.0,
+Go 1.27.5 and the Caddy 2.11.9 base image.
+
 On 2026-12-24 the gate passed again after new advisories. The web image now builds Caddy
 2.11.9 with Go 1.26.12, `x/net` 0.64.0 and `klauspost/compress` 1.20.2, which removed seven
 high findings in the Caddy binary. `parse5` and `semver` were raised in the frontend

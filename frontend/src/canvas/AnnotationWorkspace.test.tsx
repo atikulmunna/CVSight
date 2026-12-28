@@ -111,7 +111,6 @@ describe("AnnotationWorkspace", () => {
     const { container } = render(<AnnotationWorkspace fixture={DEMO_FIXTURE} />);
     const viewport = screen.getByLabelText("Shelf annotation canvas");
     const scene = container.querySelector<HTMLElement>(".canvas-scene");
-    Object.defineProperty(viewport, "setPointerCapture", { value: () => undefined });
     const originalTransform = scene?.style.transform;
 
     fireEvent.keyDown(viewport, { code: "Space", key: " " });
@@ -152,7 +151,6 @@ describe("AnnotationWorkspace", () => {
     const { container } = render(<AnnotationWorkspace fixture={DEMO_FIXTURE} />);
     const viewport = screen.getByLabelText("Shelf annotation canvas");
     const scene = container.querySelector<HTMLElement>(".canvas-scene");
-    Object.defineProperty(viewport, "setPointerCapture", { value: () => undefined });
     const pressed = (name: string) =>
       screen.getByRole("button", { name }).getAttribute("aria-pressed");
 
@@ -196,7 +194,6 @@ describe("AnnotationWorkspace", () => {
     };
     const { container } = render(<AnnotationWorkspace fixture={fixture} />);
     const viewport = screen.getByLabelText("Shelf annotation canvas");
-    Object.defineProperty(viewport, "setPointerCapture", { value: () => undefined });
     const core = () => container.querySelector<SVGRectElement>(".annotation.is-selected .overlay-core")!;
     const geometry = (): [number, number, number, number] => {
       const rect = core();
@@ -232,7 +229,6 @@ describe("AnnotationWorkspace", () => {
     const fixture = { ...DEMO_FIXTURE, name: "Draw then resize fixture", annotations: [] };
     const { container } = render(<AnnotationWorkspace fixture={fixture} />);
     const viewport = screen.getByLabelText("Shelf annotation canvas");
-    Object.defineProperty(viewport, "setPointerCapture", { value: () => undefined });
 
     fireEvent.keyDown(viewport, { key: "b" });
     drag(viewport, { x: 200, y: 200 }, { x: 320, y: 330 });
@@ -263,7 +259,6 @@ describe("AnnotationWorkspace", () => {
     };
     const { container } = render(<AnnotationWorkspace fixture={fixture} />);
     const viewport = screen.getByLabelText("Shelf annotation canvas");
-    Object.defineProperty(viewport, "setPointerCapture", { value: () => undefined });
 
     fireEvent.keyDown(viewport, { key: "b" });
     expect(screen.getByRole("button", { name: "Draw box" })).toHaveAttribute(
@@ -324,7 +319,6 @@ describe("AnnotationWorkspace", () => {
     const fixture = { ...DEMO_FIXTURE, name: "Tiny drag fixture", annotations: [] };
     const { container } = render(<AnnotationWorkspace fixture={fixture} />);
     const viewport = screen.getByLabelText("Shelf annotation canvas");
-    Object.defineProperty(viewport, "setPointerCapture", { value: () => undefined });
 
     fireEvent.click(screen.getByRole("button", { name: /Draw box/ }));
     drag(viewport, { x: 200, y: 200 }, { x: 200, y: 200 });
@@ -641,7 +635,6 @@ describe("AnnotationWorkspace", () => {
     const fixture = { ...DEMO_FIXTURE, name: "Undo drawing fixture", annotations: [] };
     const { container } = render(<AnnotationWorkspace fixture={fixture} />);
     const viewport = screen.getByLabelText("Shelf annotation canvas");
-    Object.defineProperty(viewport, "setPointerCapture", { value: () => undefined });
     const rows = () => [...container.querySelectorAll<HTMLElement>(".box-row")];
 
     fireEvent.keyDown(viewport, { key: "b" });
@@ -1341,7 +1334,6 @@ describe("AnnotationWorkspace", () => {
     };
     const { container } = render(<AnnotationWorkspace fixture={fixture} />);
     const viewport = screen.getByLabelText("Shelf annotation canvas");
-    Object.defineProperty(viewport, "setPointerCapture", { value: () => undefined });
     const points = () =>
       container
         .querySelector(".annotation.is-selected .overlay-core")!
