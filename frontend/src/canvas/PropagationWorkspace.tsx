@@ -1,5 +1,7 @@
 import { useMemo, useState } from "react";
 
+import { counted } from "../counted";
+import type { QueueSummary } from "../jobs/queueSummary";
 import { AnnotationOverlay } from "./AnnotationOverlay";
 import { boxPositions, type AnnotationBox, type CanvasFixture } from "./model";
 import {
@@ -80,10 +82,7 @@ export function PropagationWorkspace({
     }
     setBusy(true);
     try {
-      const result = await queuePropagationEmbeddings(eligibleEmbeddings);
-      setMessage(
-        `${result.queued} crop embedding jobs queued or already present; ${result.rejected} rejected.`,
-      );
+      setMessage(queueMessage(await queuePropagationEmbeddings(eligibleEmbeddings)));
     } catch (error) {
       setMessage(errorMessage(error));
     } finally {
@@ -363,6 +362,20 @@ function CandidateCard({
       )}
     </button>
   );
+}
+
+function queueMessage({ queued, alreadyQueued, failedEarlier, rejected }: QueueSummary): string {
+  const parts = [`Queued ${counted(queued, "crop")}.`];
+  if (alreadyQueued > 0) {
+    parts.push(`${counted(alreadyQueued, "was", "were")} already queued or done.`);
+  }
+  if (failedEarlier > 0) {
+    parts.push(`${failedEarlier} failed earlier. An owner can retry them on the Jobs page.`);
+  }
+  if (rejected > 0) {
+    parts.push(`${rejected} could not be queued.`);
+  }
+  return parts.join(" ");
 }
 
 function errorMessage(error: unknown): string {

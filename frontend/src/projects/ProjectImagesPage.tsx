@@ -9,6 +9,7 @@ import {
 
 import type { AuthSession } from "../auth/api";
 import { counted } from "../counted";
+import type { QueueSummary } from "../jobs/queueSummary";
 import { Link } from "../Link";
 import { usePageTitle } from "../usePageTitle";
 import { isMissingProject, loadProject, type ProjectSummary } from "./api";
@@ -23,12 +24,12 @@ import {
 import { LabeledImportPanel } from "./LabeledImportPanel";
 import { workspacePath } from "./paths";
 import { ProjectBand } from "./ProjectBand";
-import { liveWorkerCount, prelabelUnlabeledImages, type PrelabelSummary } from "./prelabelApi";
+import { liveWorkerCount, prelabelUnlabeledImages } from "./prelabelApi";
 import { ProjectsHeader } from "./ProjectsHeader";
 
 type PrelabelState =
   | { phase: "idle" | "queuing" }
-  | { phase: "done"; summary: PrelabelSummary; workers: number | null }
+  | { phase: "done"; summary: QueueSummary; workers: number | null }
   | { phase: "failed"; status: number; code: string };
 
 type ProjectImagesPageProps = {
