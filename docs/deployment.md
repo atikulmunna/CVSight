@@ -12,7 +12,7 @@ To develop CVSight:
 
 - Python 3.12 or newer
 - uv
-- Node.js 24 or newer
+- Node.js 24, from 24.15 on
 - npm
 - Docker with Compose for the local PostgreSQL service
 
