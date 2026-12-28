@@ -49,7 +49,7 @@ export function RowStrip({ row, images, selectedIds, onSelect }: RowStripProps) 
               style={{
                 width,
                 height: CROP_HEIGHT,
-                ...cropStyle(box, images[box.imageIndex]!, { width, height: CROP_HEIGHT }, scale),
+                ...cropStyle(box, images[box.imageIndex]!, scale),
               }}
             />
             <span className="row-strip-name" style={{ width }}>
