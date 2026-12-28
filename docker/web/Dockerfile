@@ -23,7 +23,7 @@ RUN go mod init cvsight/caddy \
 
 # No official 2.11.9 image is published yet. Only this stage's files outlast the build,
 # and the binary above replaces the one it ships.
-FROM caddy:2.11.4-alpine@sha256:6aeddd44c3078b0f9a35206472a11420648a79c184603ef95957d0a20044cb2b
+FROM caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
 RUN apk upgrade --no-cache
 COPY --from=caddy /caddy /usr/bin/caddy
 COPY docker/web/Caddyfile /etc/caddy/Caddyfile
