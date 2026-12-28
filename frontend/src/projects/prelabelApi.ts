@@ -1,12 +1,6 @@
+import { summarizeQueue, type QueueSummary } from "../jobs/queueSummary";
 import { loadProjectImages, ProjectImageApiError } from "./imagesApi";
 import { loadModelDeployment } from "./modelsApi";
-
-export type PrelabelSummary = {
-  queued: number;
-  alreadyQueued: number;
-  failedEarlier: number;
-  rejected: number;
-};
 
 const PAGE_SIZE = 250;
 
@@ -21,7 +15,7 @@ export async function prelabelUnlabeledImages(
   projectId: string,
   versionId: string,
   fetcher: typeof fetch = fetch,
-): Promise<PrelabelSummary> {
+): Promise<QueueSummary> {
   // Only the promoted detector may pre-label, so without one nothing would be stored.
   const deployment = await loadModelDeployment("known_sku_detector", fetcher);
   if (!deployment) {
@@ -35,7 +29,7 @@ export async function prelabelUnlabeledImages(
       break;
     }
   }
-  const summary: PrelabelSummary = { queued: 0, alreadyQueued: 0, failedEarlier: 0, rejected: 0 };
+  const outcomes: Array<Record<string, unknown>> = [];
   for (let start = 0; start < imageIds.length; start += PAGE_SIZE) {
     const response = await fetcher("/api/prelabels/batch", {
       method: "POST",
@@ -49,21 +43,9 @@ export async function prelabelUnlabeledImages(
     if (!response.ok) {
       throw new ProjectImageApiError(response.status, errorCode(body));
     }
-    for (const item of items(body)) {
-      if (item.status === "queued") {
-        summary.queued += 1;
-      } else if (item.status === "deduplicated") {
-        if (item.job_state === "failed") {
-          summary.failedEarlier += 1;
-        } else {
-          summary.alreadyQueued += 1;
-        }
-      } else {
-        summary.rejected += 1;
-      }
-    }
+    outcomes.push(...items(body));
   }
-  return summary;
+  return summarizeQueue(outcomes);
 }
 
 export async function liveWorkerCount(fetcher: typeof fetch = fetch): Promise<number> {

@@ -94,6 +94,8 @@ type AnnotationWorkspaceProps = {
   hideBoxList?: boolean;
   // Takes no edits, because the photo is about to be judged as saved or replaced.
   locked?: boolean;
+  // Whose unsaved edits these are.
+  username?: string;
   // Adds the review queue's keys to the shortcut list.
   besideReviewQueue?: boolean;
   onAnnotationsChange?: (annotations: AnnotationBox[]) => void;
@@ -118,6 +120,7 @@ export function AnnotationWorkspace({
   openOnAnnotationId,
   hideBoxList,
   locked,
+  username,
   besideReviewQueue,
   onAnnotationsChange,
   onSaveStateChange,
@@ -125,7 +128,7 @@ export function AnnotationWorkspace({
 }: AnnotationWorkspaceProps) {
   const isGapReview = purpose === "gap-review";
   const outlinesProducts = fixture.projectType === "instance_segmentation";
-  const autosave = useAnnotationAutosave(fixture);
+  const autosave = useAnnotationAutosave(fixture, username);
   const [skuPickerOpen, setSkuPickerOpen] = useState(mode === "assign");
   const [lastAssignedSku, setLastAssignedSku] = useState<Sku | null>(null);
   const activeAnnotations = useMemo(

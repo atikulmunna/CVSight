@@ -126,7 +126,8 @@ export default function App({
       new URLSearchParams(window.location.search).get("workspace"),
     [initialWorkspace],
   );
-  const allowedWorkspaces = workspacesForRole(currentUser?.role ?? "owner");
+  const { username, role = "owner" } = currentUser ?? {};
+  const allowedWorkspaces = workspacesForRole(role);
   const [workspace, setWorkspace] = useState<Workspace>(() =>
     requestedWorkspace &&
     allowedWorkspaces.includes(requestedWorkspace as Workspace)
@@ -519,6 +520,7 @@ export default function App({
           mode={workspace}
           purpose={gapReview ? "gap-review" : "annotation"}
           locked={reviewBusy}
+          username={username}
           onAnnotationsChange={handleAnnotationsChange}
           onSaveStateChange={fixture === DEMO_FIXTURE ? undefined : handleSaveStateChange}
           measuring={measuring}
@@ -534,6 +536,7 @@ export default function App({
         <ReviewWorkspace
           datasetVersionId={datasetVersionId}
           datasetId={datasetId}
+          username={username}
           onSaveReady={handleReviewSaveReady}
         />
       ) : workspace === "analytics" ? (

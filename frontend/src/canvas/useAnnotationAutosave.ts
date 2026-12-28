@@ -55,14 +55,20 @@ export type RefusedEdit = {
   reason: string;
 };
 
+const DRAFT_PREFIX = "shelfsight:annotation-draft:";
+
 const SAVE_DELAYS: Record<AutosaveMode, number | null> = {
   quick: 300,
   safe: 1_000,
   manual: null,
 };
 
-export function useAnnotationAutosave(fixture: CanvasFixture) {
-  const [restored] = useState(() => restoreWorkspace(fixture));
+export function useAnnotationAutosave(fixture: CanvasFixture, username?: string) {
+  const storageKey = workspaceStorageKey(fixture, username);
+  const sharedKey = workspaceStorageKey(fixture);
+  const [restored] = useState(() =>
+    restoreWorkspace(fixture, localDraft(storageKey) ?? localDraft(sharedKey)),
+  );
   const [annotations, setAnnotations] = useState(restored.annotations);
   const [mode, setMode] = useState<AutosaveMode>("safe");
   const [status, setStatus] = useState<SaveStatus>(
@@ -86,7 +92,6 @@ export function useAnnotationAutosave(fixture: CanvasFixture) {
   const historyRef = useRef<EditHistory>(EMPTY_HISTORY);
   // Collects the changes of the user action in progress, or null outside one.
   const actionRef = useRef<BoxChange[] | null>(null);
-  const storageKey = workspaceStorageKey(fixture);
 
   const savedCopy = useCallback(
     ({ serverId }: AnnotationBox): AnnotationBox | null =>
@@ -109,7 +114,7 @@ export function useAnnotationAutosave(fixture: CanvasFixture) {
       // Refused edits stay in the draft, so a reload tries them once more.
       const unsent = refusedRef.current.flatMap((item) => unsavedEdits(item.box));
       try {
-        localStorage.setItem(
+        writeDraft(
           storageKey,
           JSON.stringify({
             version: 1,
@@ -119,6 +124,10 @@ export function useAnnotationAutosave(fixture: CanvasFixture) {
             ),
           }),
         );
+        if (sharedKey !== storageKey) {
+          // This account's draft has taken over what was in it.
+          localStorage.removeItem(sharedKey);
+        }
         return true;
       } catch {
         setStatus("offline");
@@ -126,7 +135,7 @@ export function useAnnotationAutosave(fixture: CanvasFixture) {
         return false;
       }
     },
-    [storageKey, unsavedEdits],
+    [sharedKey, storageKey, unsavedEdits],
   );
 
   // Shows where the queue stands: still saving, stopped at refused changes, or done.
@@ -381,7 +390,7 @@ export function useAnnotationAutosave(fixture: CanvasFixture) {
         const pending = pendingRef.current[0]!;
         let saved: AnnotationBox;
         try {
-          saved = await saveAnnotation(pending.box, pending.intent);
+          saved = await saveAnnotation(pending.box, pending.intent, fetch, username);
         } catch (error) {
           if (!isRefusal(error)) {
             throw error;
@@ -452,7 +461,7 @@ export function useAnnotationAutosave(fixture: CanvasFixture) {
       }
       showFailure(error);
     }
-  }, [handleRefusal, reconcileRepeatedCreate, remember, settle, showFailure, store]);
+  }, [handleRefusal, reconcileRepeatedCreate, remember, settle, showFailure, store, username]);
 
   // Saves every waiting edit, or waits for the save already running. Resolves to whether
   // the server now has every edit.
@@ -598,18 +607,53 @@ export function useAnnotationAutosave(fixture: CanvasFixture) {
   };
 }
 
-function workspaceStorageKey(fixture: CanvasFixture): string {
+// Each account has its own draft, because an edit is saved in the name of whoever is signed
+// in. Drafts from before that were shared, and their key has no account.
+function workspaceStorageKey(fixture: CanvasFixture, username?: string): string {
   const imageIds = fixture.images.map((image) => image.id).join(",");
-  return `shelfsight:annotation-draft:${imageIds}`;
+  const account = username === undefined ? "" : `${username}:`;
+  return `${DRAFT_PREFIX}${account}${imageIds}`;
 }
 
-function restoreWorkspace(fixture: CanvasFixture): {
+function writeDraft(key: string, draft: string): void {
+  try {
+    localStorage.setItem(key, draft);
+  } catch {
+    // Drafts stay after their edits are saved, so a full storage has some to spare.
+    removeSavedDrafts(key);
+    localStorage.setItem(key, draft);
+  }
+}
+
+function removeSavedDrafts(exceptKey: string): void {
+  for (const key of Object.keys(localStorage)) {
+    if (
+      key !== exceptKey &&
+      key.startsWith(DRAFT_PREFIX) &&
+      localDraft(key)?.endsWith('"pending":[]}')
+    ) {
+      localStorage.removeItem(key);
+    }
+  }
+}
+
+function localDraft(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function restoreWorkspace(
+  fixture: CanvasFixture,
+  raw: string | null,
+): {
   annotations: AnnotationBox[];
   pending: PendingEdit[];
   wasRestored: boolean;
 } {
   try {
-    const raw = localStorage.getItem(workspaceStorageKey(fixture));
     if (!raw) {
       return { annotations: fixture.annotations, pending: [], wasRestored: false };
     }

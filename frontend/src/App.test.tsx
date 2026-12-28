@@ -459,6 +459,14 @@ describe("App health", () => {
     expect(JSON.parse(localStorage.getItem(localStorage.key(0)!)!).pending).toEqual([]);
   });
 
+  it("keeps unsaved edits under the account that is signed in", async () => {
+    await openEditedPhoto(() => Promise.reject(new TypeError("offline")));
+
+    expect(Object.keys(localStorage)).toContainEqual(
+      expect.stringMatching(`^shelfsight:annotation-draft:ana:.*${PHOTO_ID}`),
+    );
+  });
+
   it("takes unsaved edits along between the two workspaces of one photo", async () => {
     await openEditedPhoto(() => Promise.reject(new TypeError("offline")));
 
@@ -637,6 +645,7 @@ async function openEditedPhoto(answer: () => Promise<unknown>) {
       datasetVersionId="66666666-6666-4666-8666-666666666666"
       initialWorkspace="verify"
       projectLabel="Pilot project"
+      currentUser={{ username: "ana", role: "owner" }}
       onLogout={photo.onLogout}
     />,
   );

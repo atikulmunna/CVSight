@@ -95,7 +95,8 @@ Review QA does the same before it opens another item, refreshes, approves, flags
 signs off. Verify and Assign share the open photo, so unsaved edits move between them.
 Closing or reloading the page with unsaved edits asks first. The browser's Back button
 does not ask, but the draft stays on the device and is saved when the photo is opened
-again.
+again. Each account has its own drafts, so on a shared computer nobody else sees them or
+saves them under another name.
 
 The Assign SKUs workspace shows only accepted product boxes. It combines the selected
 crop with catalog search, recent SKUs, and an explicit Unknown / Other action. Number
@@ -156,8 +157,8 @@ http://127.0.0.1:5173/projects/{project_id}/annotate/{image_id}
 
 The workspace loads the canonical managed image and current annotation revisions.
 Verification, geometry edits, and SKU assignment use the API autosave path. Reloading
-the same URL restores server state, with an image-specific local draft used only for
-interrupted saves. Until the photo has loaded, the workspace shows no boxes. If it cannot
+the same URL restores server state, with a local draft of that photo and account used only
+for interrupted saves. Until the photo has loaded, the workspace shows no boxes. If it cannot
 load, the workspace says so and offers **Try again**. The built-in demo photo appears only
 for a URL that names no photo.
 
@@ -473,7 +474,9 @@ cannot later be assigned a review sign-off.
 ## Annotation API
 
 Annotation writes derive their author from the authenticated server session. A client
-cannot select or override the audit actor. Coordinates are pixels in the canonical
+cannot select or override the audit actor. It can name the account it was opened for in
+the `X-ShelfSight-Account` header; any other session then gets a 401, so edits waiting in
+an old tab are not saved under another name. Coordinates are pixels in the canonical
 image coordinate system. Boxes must have positive dimensions and remain inside the
 canonical image bounds.
 

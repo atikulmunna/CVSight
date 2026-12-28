@@ -1,3 +1,4 @@
+import { summarizeQueue, type QueueSummary } from "../jobs/queueSummary";
 import { mapAnnotationResponse } from "./annotationApi";
 import type { AnnotationBox } from "./model";
 
@@ -60,7 +61,7 @@ export class PropagationApiError extends Error {
 export async function queuePropagationEmbeddings(
   annotations: AnnotationBox[],
   fetcher: Fetcher = fetch,
-): Promise<{ queued: number; rejected: number }> {
+): Promise<QueueSummary> {
   const annotationIds = annotations
     .map((annotation) => annotation.serverId)
     .filter((annotationId): annotationId is string => annotationId !== null);
@@ -73,16 +74,7 @@ export async function queuePropagationEmbeddings(
     },
     fetcher,
   );
-  const results = array(record(body).results, "queue results");
-  return {
-    queued: results.filter((item) => {
-      const status = string(record(item).status, "queue status");
-      return status === "queued" || status === "deduplicated";
-    }).length,
-    rejected: results.filter(
-      (item) => string(record(item).status, "queue status") === "rejected",
-    ).length,
-  };
+  return summarizeQueue(array(record(body).results, "queue results").map(record));
 }
 
 export async function createPropagationSuggestions(

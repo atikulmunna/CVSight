@@ -24,6 +24,32 @@ describe("PropagationWorkspace", () => {
     expect(document.querySelector('[data-annotation-id="deleted-local"]')).toBeNull();
   });
 
+  it.each([
+    [
+      [["queued"], ["deduplicated", "succeeded"], ["deduplicated", "running"]],
+      "Queued 1 crop. 2 were already queued or done.",
+    ],
+    [
+      [["deduplicated", "failed"], ["deduplicated", "failed"], ["rejected"]],
+      "Queued 0 crops. 2 failed earlier. An owner can retry them on the Jobs page. " +
+        "1 could not be queued.",
+    ],
+  ])("says what became of the queued crops: %j", async (outcomes, message) => {
+    const results = outcomes.map(([status, state]) => ({ status, job_state: state ?? null }));
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(response(202, { results })));
+    render(
+      <PropagationWorkspace
+        fixture={FIXTURE}
+        annotations={FIXTURE.annotations}
+        onAnnotationsChange={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Queue crop embeddings" }));
+
+    expect(await screen.findByText(message)).toBeInTheDocument();
+  });
+
   it("shows each crop in its own proportions", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(response(201, suggestionResponse())));
     const { container } = render(

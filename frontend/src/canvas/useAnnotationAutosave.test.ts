@@ -20,11 +20,79 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   localStorage.clear();
   vi.unstubAllGlobals();
 });
 
 describe("useAnnotationAutosave", () => {
+  it("gives a draft back only to the account that made it", async () => {
+    const ana = openPhoto("ana");
+    act(() => moveTo(ana.result.current, "box-1", 40));
+    ana.unmount();
+
+    const ben = openPhoto("ben");
+    await act(() => ben.result.current.flush());
+    expect(ben.result.current.message).toBe("All changes saved");
+    expect(boxOf(ben.result.current, "box-1").x).not.toBe(40);
+    expect(server.requests).toEqual([]);
+    act(() => moveTo(ben.result.current, "box-2", 60));
+    await act(() => ben.result.current.flush());
+
+    const anaAgain = openPhoto("ana");
+    expect(anaAgain.result.current.message).toBe("Recovered local work");
+    await act(() => anaAgain.result.current.flush());
+    expect(server.box("box-1").x).toBe(40);
+    expect(server.box("box-2").x).toBe(60);
+  });
+
+  it("holds an edit back while somebody else is signed in on this browser", async () => {
+    const { result } = openPhoto("ana");
+    act(() => moveTo(result.current, "box-1", 40));
+    server.signedIn = "ben";
+    await act(() => result.current.flush());
+
+    expect(result.current.status).toBe("signed out");
+    expect(server.box("box-1").x).not.toBe(40);
+
+    server.signedIn = "ana";
+    await act(() => result.current.flush());
+    expect(result.current.status).toBe("saved");
+    expect(server.box("box-1").x).toBe(40);
+  });
+
+  it("makes room for a draft by dropping those with nothing left to save", async () => {
+    const saved = JSON.stringify({ version: 1, annotations: ["x".repeat(4_000)], pending: [] });
+    const unsaved = JSON.stringify({ version: 1, annotations: [], pending: [{ id: "a" }] });
+    localStorage.setItem("shelfsight:annotation-draft:ana:other-photo", saved);
+    localStorage.setItem("shelfsight:annotation-draft:ben:other-photo", unsaved);
+    localStorage.setItem("shelfsight:sku-favorites", "[]");
+    limitStorage(4_300);
+
+    const { result, unmount } = openPhoto("ana");
+    act(() => moveTo(result.current, "box-1", 40));
+    unmount();
+
+    expect(openPhoto("ana").result.current.message).toBe("Recovered local work");
+    expect(localStorage.getItem("shelfsight:annotation-draft:ana:other-photo")).toBeNull();
+    expect(localStorage.getItem("shelfsight:annotation-draft:ben:other-photo")).toBe(unsaved);
+    expect(localStorage.getItem("shelfsight:sku-favorites")).toBe("[]");
+  });
+
+  it("recovers a draft from before drafts had an account, once", async () => {
+    const before = openPhoto();
+    act(() => moveTo(before.result.current, "box-1", 40));
+    before.unmount();
+
+    const ana = openPhoto("ana");
+    expect(ana.result.current.message).toBe("Recovered local work");
+    act(() => moveTo(ana.result.current, "box-2", 60));
+    ana.unmount();
+
+    expect(openPhoto("ben").result.current.message).toBe("All changes saved");
+    expect(boxOf(openPhoto("ana").result.current, "box-1").x).toBe(40);
+  });
+
   it("sets a refused box aside and keeps saving the others", async () => {
     const { result } = openPhoto();
 
@@ -486,12 +554,29 @@ describe("useAnnotationAutosave", () => {
 
 type Autosave = ReturnType<typeof useAnnotationAutosave>;
 
-function openPhoto() {
+// Like a browser whose storage for this site is full after so many characters.
+function limitStorage(characters: number) {
+  const setItem = Storage.prototype.setItem;
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+    this: Storage,
+    key: string,
+    value: string,
+  ) {
+    const others = Object.keys(this).filter((name) => name !== key);
+    const used = others.reduce((sum, name) => sum + this.getItem(name)!.length, 0);
+    if (used + value.length > characters) {
+      throw new DOMException("full", "QuotaExceededError");
+    }
+    setItem.call(this, key, value);
+  });
+}
+
+function openPhoto(username?: string) {
   const fixture = {
     ...DEMO_FIXTURE,
     annotations: ["box-1", "box-2"].map((id) => localCopy(server.box(id))),
   };
-  const hook = renderHook(() => useAnnotationAutosave(fixture));
+  const hook = renderHook(() => useAnnotationAutosave(fixture, username));
   act(() => hook.result.current.setMode("manual"));
   return hook;
 }
@@ -571,6 +656,8 @@ function fakeServer() {
   let held = Promise.resolve();
   const state = {
     failure: null as number | null,
+    // Whoever the browser's session belongs to by now.
+    signedIn: null as string | null,
     // Makes every answer wait until the returned function is called.
     hold: () => {
       let release = () => {};
@@ -595,6 +682,10 @@ function fakeServer() {
       await held;
       if (state.failure !== null) {
         return reply(state.failure, null);
+      }
+      const account = new Headers(init?.headers).get("X-ShelfSight-Account");
+      if (state.signedIn && account && account !== state.signedIn) {
+        return reply(401, null);
       }
       const answer = init?.body ? save(url, JSON.parse(String(init.body))) : read(url);
       if (state.loseNextAnswer) {

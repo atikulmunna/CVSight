@@ -106,6 +106,25 @@ def test_login_session_logout_and_audit(
     assert client.get("/api/auth/session").status_code == 401
 
 
+def test_a_page_opened_for_another_account_is_signed_out(
+    configured_auth: dict[str, str],
+    enforce_authentication: None,
+) -> None:
+    client.cookies.clear()
+    annotator = configured_auth["annotator"]
+    login = client.post(
+        "/api/auth/login",
+        json={"username": annotator, "password": configured_auth["password"]},
+    )
+    assert login.status_code == 200
+    path = f"/api/images/{uuid4()}/annotations"
+    box = {"x": 1, "y": 1, "width": 5, "height": 5, "class_type": "product"}
+
+    for account, expected in ((configured_auth["owner"], 401), (annotator, 404)):
+        response = client.post(path, headers={"X-ShelfSight-Account": account}, json=box)
+        assert response.status_code == expected
+
+
 @pytest.mark.parametrize(
     ("actor", "method", "path", "expected"),
     [
