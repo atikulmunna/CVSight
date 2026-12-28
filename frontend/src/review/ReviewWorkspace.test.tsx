@@ -288,6 +288,22 @@ describe("ReviewWorkspace", () => {
     expect(queueItem(2)).toHaveClass("is-selected");
   });
 
+  it.each([
+    ["stale_revision", 409, /^This box changed/],
+    ["review_item_not_found", 404, /^This box changed/],
+    ["review_service_unavailable", 503, /^The decision could not be saved/],
+  ])("says why a decision failed: %s", async (code, status, message) => {
+    mocks.loadReviewQueue.mockResolvedValue(threeItemQueue());
+    mocks.submitReviewDecision.mockRejectedValue(new ReviewApiError(status, code));
+    render(<ReviewWorkspace datasetVersionId={VERSION_ID} />);
+    await waitFor(() => expect(queueItem(1)).toHaveClass("is-selected"));
+
+    await press("Y");
+
+    expect(screen.getByText(message)).toBeInTheDocument();
+    expect(queueItem(1)).toHaveClass("is-selected");
+  });
+
   it("ignores decision keys while typing, held down, or combined with others", async () => {
     mocks.loadReviewQueue.mockResolvedValue(threeItemQueue());
     render(

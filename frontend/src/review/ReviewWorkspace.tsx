@@ -170,8 +170,8 @@ export function ReviewWorkspace({
     try {
       await submitReviewDecision(datasetVersionId, selected, decision);
       await refreshQueue(next?.annotationId ?? null);
-    } catch {
-      setError("Review item changed. Refresh and try again.");
+    } catch (requestError) {
+      setError(decisionErrorMessage(requestError));
     }
   }
 
@@ -375,6 +375,16 @@ function readyForSignOff(queue: ReviewQueue | null): boolean {
     queue.unresolvedCount === 0 &&
     queue.unfinishedImageCount === 0
   );
+}
+
+function decisionErrorMessage(error: unknown): string {
+  if (
+    error instanceof ReviewApiError &&
+    (error.code === "stale_revision" || error.code === "review_item_not_found")
+  ) {
+    return "This box changed after the queue was loaded. Refresh the queue and decide again.";
+  }
+  return "The decision could not be saved. Try again.";
 }
 
 function bulkErrorMessage(error: unknown): string {
