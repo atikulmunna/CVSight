@@ -2,7 +2,22 @@ import { Fragment, type RefObject } from "react";
 
 import { hierarchyPath, type Sku } from "../catalog/model";
 import type { AnnotationBox } from "./model";
+import type { CatalogSource } from "./useSkuAssignmentCatalog";
 import type { SkuSuggestionState } from "./useSkuSuggestions";
+
+const SOURCE_LABELS: Record<CatalogSource, string> = {
+  loading: "Loading",
+  live: "Live catalog",
+  fixture: "Local catalog",
+  failed: "No catalog",
+};
+
+const EMPTY_LIST_TEXTS: Record<CatalogSource, string> = {
+  loading: "Loading the catalog...",
+  live: "No active SKU matches this search.",
+  fixture: "No active SKU matches this search.",
+  failed: "The catalog could not be loaded. Reload the page to try again.",
+};
 
 type SkuAssignmentPanelProps = {
   box: AnnotationBox;
@@ -16,7 +31,7 @@ type SkuAssignmentPanelProps = {
   recentSkus: Sku[];
   unknownSku: Sku | null;
   lastAssignedSku: Sku | null;
-  source: "loading" | "live" | "fixture";
+  source: CatalogSource;
   searchInputRef: RefObject<HTMLInputElement | null>;
   variant?: "panel" | "popover";
   onQueryChange: (query: string) => void;
@@ -57,13 +72,7 @@ export function SkuAssignmentPanel({
           </span>
           <strong>{box.skuId ? box.sku : "No SKU assigned"}</strong>
         </div>
-        <span className="catalog-source">
-          {source === "loading"
-            ? "Loading"
-            : source === "live"
-              ? "Live catalog"
-              : "Local catalog"}
-        </span>
+        <span className="catalog-source">{SOURCE_LABELS[source]}</span>
         {onClose && (
           <button
             type="button"
@@ -112,7 +121,7 @@ export function SkuAssignmentPanel({
         suggestedCount={suggestedCount}
         assignedId={box.skuId}
         withPhotos={variant === "panel"}
-        emptyText={note ? null : "No active SKU matches this search."}
+        emptyText={note ? null : EMPTY_LIST_TEXTS[source]}
         onAssign={onAssign}
       />
 

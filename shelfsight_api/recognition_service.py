@@ -177,7 +177,7 @@ def queue_missing_gallery_embeddings(
         embeddings.c.purpose == "recognition",
         *_profile_conditions(profile),
     )
-    # In one order everywhere, so two requests that queue the same rows cannot deadlock.
+    # In one order, so two pickers that queue the same references cannot deadlock.
     missing = connection.execute(
         select(sku_reference_images.c.id)
         .join(skus, skus.c.id == sku_reference_images.c.sku_id)

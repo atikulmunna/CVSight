@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
@@ -7,6 +8,7 @@ from uuid import UUID
 from fastapi import APIRouter, File, HTTPException, Query, UploadFile, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
+from sqlalchemy import Engine
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from shelfsight_api.api_errors import api_error
@@ -42,6 +44,7 @@ from shelfsight_api.sku_service import (
     update_sku,
 )
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api")
 
 class SkuFields(BaseModel):
@@ -238,12 +241,20 @@ def upload_sku_reference_image(
             prepared,
         )
         if get_embedder_runtime_url() is not None:
-            with engine.begin() as connection:
-                queue_missing_gallery_embeddings(connection)
+            _queue_embedding(engine)
         return reference_response(get_sku_reference(engine, ingested.id))
     except Exception as error:
         _raise_sku_error(error)
         raise
+
+
+def _queue_embedding(engine: Engine) -> None:
+    try:
+        with engine.begin() as connection:
+            queue_missing_gallery_embeddings(connection)
+    except SQLAlchemyError:
+        # The photo is saved, and the next SKU suggestion queues what is missing.
+        logger.warning("Could not queue the embedding of a new reference photo", exc_info=True)
 
 
 @router.get("/sku-reference-images/{reference_id}/media/{variant}")

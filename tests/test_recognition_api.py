@@ -452,6 +452,23 @@ def test_suggestions_for_an_unsaved_box_rank_the_skus_by_reference_photos(
     assert image_model.crops[-1] == (10, 12, 30, 40)
 
 
+def test_a_large_gallery_is_queued_over_several_requests(
+    database_engine: Engine,
+    recognition_target: dict[str, Any],
+    image_model: ImageModel,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    del image_model
+    monkeypatch.setattr("shelfsight_api.recognition_service.MAX_GALLERY_EMBEDDING_BATCH", 2)
+    queued = []
+    for _ in range(3):
+        _suggest(recognition_target["image_id"])
+        with database_engine.connect() as connection:
+            queued.append(connection.execute(select(func.count()).select_from(jobs)).scalar_one())
+
+    assert queued == [2, 3, 3]
+
+
 def test_a_reference_without_an_embedding_does_not_hold_back_the_others(
     database_engine: Engine,
     recognition_target: dict[str, Any],
@@ -555,9 +572,13 @@ def image_model(
 ) -> ImageModel:
     model = ImageModel()
     monkeypatch.setenv(EMBEDDER_RUNTIME_URL_ENV, "http://embedder:8094")
-    monkeypatch.setattr(
-        "shelfsight_api.sku_suggestion_service.HttpModelAdapter", lambda *_, **__: model
-    )
+
+    # Someone is waiting, so the call must have a short limit.
+    def connect(_url: str, *, timeout_seconds: float) -> ImageModel:
+        assert timeout_seconds == 5
+        return model
+
+    monkeypatch.setattr("shelfsight_api.sku_suggestion_service.HttpModelAdapter", connect)
     monkeypatch.setattr("shelfsight_api.recognition_api.get_media_root", lambda: tmp_path)
     (tmp_path / "canonical").mkdir()
     (tmp_path / "canonical" / f"{recognition_target['image_id']}.png").write_bytes(b"photo")

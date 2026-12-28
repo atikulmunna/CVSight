@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEMO_FIXTURE } from "./demoFixture";
 import type { useSkuAssignmentCatalog as Hook } from "./useSkuAssignmentCatalog";
 
-const IMAGE_ID = "00000000-0000-0000-0000-000000000020";
+const IMAGE_ID = "00000000-0000-4000-8000-000000000020";
 const box = { ...DEMO_FIXTURE.annotations[1]!, imageId: IMAGE_ID, imageIndex: 0 };
 const images = [{ ...DEMO_FIXTURE.images[0]!, id: IMAGE_ID, x: 5, y: 7 }];
 const picker = { enabled: true, picking: true, box, images };
@@ -36,7 +36,10 @@ function stubApi(suggest: () => Promise<Response>) {
   vi.stubGlobal("fetch", (input: string, init: RequestInit) =>
     input.startsWith("/api/skus")
       ? Promise.resolve(response(200, { skus: SKUS }))
-      : suggestions(input, init),
+      : new Promise<Response>((resolve, reject) => {
+          init.signal!.addEventListener("abort", () => reject(new DOMException("", "AbortError")));
+          suggestions(input, init).then(resolve, reject);
+        }),
   );
   return suggestions;
 }
@@ -61,9 +64,15 @@ describe("the SKU picker's list", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
 
+  // The catalog loads first, then the picker asks once the box has settled.
+  const settle = async () => {
+    await act(() => vi.advanceTimersByTimeAsync(300));
+    await act(() => vi.advanceTimersByTimeAsync(300));
+  };
   const names = (result: { current: ReturnType<typeof Hook> }) =>
     result.current.candidates.map((sku) => sku.name);
 
@@ -130,24 +139,84 @@ describe("the SKU picker's list", () => {
         ? suggesting(["sku-3"])()
         : Promise.resolve(response(503, { detail: { code: "image_model_unavailable" } })),
     );
+    const first = renderHook((props) => useSkuAssignmentCatalog(props), { initialProps: picker });
+    await settle();
+    expect(first.result.current.suggestions.status).toBe("failed");
+    expect(names(first.result)).toHaveLength(4);
+    first.unmount();
+
+    // The next photo does not wait for the broken service again.
+    working = true;
+    const second = renderHook((props) => useSkuAssignmentCatalog(props), { initialProps: picker });
+    await settle();
+    expect(second.result.current.suggestions.status).toBe("failed");
+    expect(asked).toHaveBeenCalledTimes(1);
+
+    // A list someone may be reading stays as it is. The next box asks again.
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(names(second.result)[0]).toBe("Apple Juice");
+    second.rerender({ ...picker, box: { ...box, id: "other-box" } });
+    await settle();
+    expect(names(second.result)[0]).toBe("Date Bar");
+  });
+
+  it("does not wait forever for an API that never answers", async () => {
+    const limit = new AbortController();
+    vi.spyOn(AbortSignal, "timeout").mockReturnValue(limit.signal);
+    const asked = stubApi(() => new Promise(() => undefined));
+    const { result } = renderHook(() => useSkuAssignmentCatalog(picker));
+    await waitFor(() => expect(asked).toHaveBeenCalled());
+
+    act(() => limit.abort());
+
+    await waitFor(() => expect(result.current.suggestions.status).toBe("failed"));
+    expect(names(result)).toHaveLength(4);
+  });
+
+  it("never shows a late answer for another box or an older shape", async () => {
+    vi.useFakeTimers();
+    const answers: Array<(value: Response) => void> = [];
+    stubApi(() => new Promise((resolve) => answers.push(resolve)));
     const { result, rerender } = renderHook((props) => useSkuAssignmentCatalog(props), {
       initialProps: picker,
     });
-    // The catalog loads first, then the picker asks.
-    await act(() => vi.advanceTimersByTimeAsync(300));
-    await act(() => vi.advanceTimersByTimeAsync(300));
-    expect(result.current.suggestions.status).toBe("failed");
-    expect(names(result)).toHaveLength(4);
+    const answer = async (index: number, skuId: string) =>
+      act(async () => answers[index]!(await suggesting([skuId])()));
+    await settle();
 
-    // Opening the picker on other boxes does not wait for the broken service again.
     rerender({ ...picker, box: { ...box, id: "other-box" } });
-    await act(() => vi.advanceTimersByTimeAsync(300));
-    expect(asked).toHaveBeenCalledTimes(1);
+    await settle();
+    await answer(0, "sku-1");
+    expect(result.current.suggestions.status).toBe("waiting");
+    await answer(1, "sku-2");
+    expect(names(result)[0]).toBe("Cola Can");
 
-    working = true;
-    await act(() => vi.advanceTimersByTimeAsync(60_000));
-    await act(() => vi.advanceTimersByTimeAsync(300));
+    // The same box, resized: its old suggestions go before the new ones come.
+    rerender({ ...picker, box: { ...box, id: "other-box", width: box.width + 9 } });
+    expect(names(result)).toEqual([]);
+    await settle();
+    await answer(2, "sku-3");
     expect(names(result)[0]).toBe("Date Bar");
+  });
+
+  it("never offers the demo catalog for a photo on the server", async () => {
+    let load: (value: Response | Error) => void = () => undefined;
+    vi.stubGlobal(
+      "fetch",
+      () =>
+        new Promise((resolve, reject) => {
+          load = (value) => (value instanceof Error ? reject(value) : resolve(value));
+        }),
+    );
+    const { result } = renderHook(() => useSkuAssignmentCatalog(picker));
+    expect(result.current.source).toBe("loading");
+    expect(names(result)).toEqual([]);
+    expect(result.current.unknownSku).toBeNull();
+
+    await act(async () => load(new TypeError("offline")));
+    expect(result.current.source).toBe("failed");
+    expect(names(result)).toEqual([]);
+    expect(result.current.unknownSku).toBeNull();
   });
 
   it("asks for the box that is open, once its shape has settled", async () => {

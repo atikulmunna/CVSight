@@ -629,6 +629,8 @@ export function AnnotationWorkspace({
       }
     });
     assignmentCatalog.remember(sku);
+    // The search was for this box. The next one starts with the whole list.
+    assignmentCatalog.setQuery("");
     setLastAssignedSku(sku);
     if (targets.length > 1) {
       // A group stays selected, so the reviewer sees every box it named.
@@ -706,7 +708,10 @@ export function AnnotationWorkspace({
     });
     if (command) {
       event.preventDefault();
-      runCommand(command);
+      // A key held down would name box after box.
+      if (!event.repeat || !command.type.startsWith("assign")) {
+        runCommand(command);
+      }
     }
   }
 

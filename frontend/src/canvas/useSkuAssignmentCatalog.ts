@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { loadCatalog } from "../catalog/api";
 import { DEMO_SKUS } from "../catalog/demoCatalog";
 import { searchSkus, type Sku } from "../catalog/model";
+import { isUuid } from "./liveFixture";
 import type { AnnotationBox, FixtureImage } from "./model";
 import { useSkuSuggestions, type SuggestionTarget } from "./useSkuSuggestions";
 
@@ -18,6 +19,9 @@ type SkuAssignmentCatalogOptions = {
   box: AnnotationBox | null;
   images: FixtureImage[];
 };
+
+// fixture: the demo catalog, for the demo photo. failed: a real photo without its catalog.
+export type CatalogSource = "loading" | "live" | "fixture" | "failed";
 
 export function useSkuAssignmentCatalog({
   enabled,
@@ -55,9 +59,13 @@ export function useSkuAssignmentCatalog({
     return () => controller.abort();
   }, [enabled]);
 
+  const isServerPhoto = isUuid(box?.imageId ?? "");
+  // A demo SKU means nothing on a real photo, so until the catalog is here there is
+  // nothing to pick.
+  const hasCatalog = source === "live" || !isServerPhoto;
   const activeSkus = useMemo(
-    () => skus.filter((sku) => sku.status === "active"),
-    [skus],
+    () => (hasCatalog ? skus.filter((sku) => sku.status === "active") : []),
+    [hasCatalog, skus],
   );
   const matches = useMemo(
     () => searchSkus(activeSkus.filter((sku) => !sku.isUnknown), query),
@@ -112,19 +120,19 @@ export function useSkuAssignmentCatalog({
     setQuery,
     recentSkus,
     unknownSku: activeSkus.find((sku) => sku.isUnknown) ?? null,
-    source,
+    source: source === "fixture" && isServerPhoto ? ("failed" as const) : source,
     searchInputRef,
     remember,
   };
 }
 
-// The box in its photo's own pixels, or null for a photo that is not on the server.
+// The box in its photo's own pixels, or null when there is none on a server photo.
 function suggestionTarget(
   box: AnnotationBox | null,
   images: FixtureImage[],
 ): SuggestionTarget | null {
   const image = box && images[box.imageIndex];
-  if (!image || !box.imageId) {
+  if (!image || !box.imageId || !isUuid(box.imageId)) {
     return null;
   }
   return {

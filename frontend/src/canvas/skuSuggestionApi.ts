@@ -1,5 +1,8 @@
 import type { BoxGeometry } from "./editing";
 
+// The API gives the model five seconds. Longer than this, and the API is not answering.
+const REQUEST_LIMIT_MS = 10_000;
+
 export type SkuSuggestions = {
   // off: this installation has no image model.
   state: "off" | "ready";
@@ -20,7 +23,7 @@ export async function loadSkuSuggestions(
     method: "POST",
     headers: { Accept: "application/json", "Content-Type": "application/json" },
     body: JSON.stringify({ x, y, width, height }),
-    signal,
+    signal: AbortSignal.any([signal, AbortSignal.timeout(REQUEST_LIMIT_MS)]),
   });
   if (!response.ok) {
     throw new Error("SKU suggestions are unavailable");

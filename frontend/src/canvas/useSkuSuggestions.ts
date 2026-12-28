@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 import type { BoxGeometry } from "./editing";
-import { loadSkuSuggestions, type SkuSuggestions } from "./skuSuggestionApi";
+import { loadSkuSuggestions } from "./skuSuggestionApi";
 
 // Moving quickly from box to box, or nudging one, asks once at the end.
 const SETTLE_MS = 150;
@@ -15,30 +15,20 @@ export type SkuSuggestionState =
   | { status: "failed" }
   | { status: "ready"; skuIds: string[]; referencesWaiting: number };
 
-// Without an image model no picker should wait for one, so this is remembered for every
-// photo until the page is reloaded.
+// Both outlast a photo, so no later picker waits for a model that is not there. Without
+// one, nothing asks again until the page is reloaded.
 let modelIsOff = false;
+let pausedUntil = 0;
 
 // What to suggest for the box whose picker is open, or for none.
 export function useSkuSuggestions(target: SuggestionTarget | null): SkuSuggestionState {
-  const [unavailable, setUnavailable] = useState<"off" | "failed" | null>(
-    modelIsOff ? "off" : null,
-  );
-  const [answer, setAnswer] = useState<{ boxId: string; found: SkuSuggestions } | null>(null);
+  const [isOff, setIsOff] = useState(modelIsOff);
+  const [answer, setAnswer] = useState<{ boxId: string; state: SkuSuggestionState } | null>(null);
   const { boxId, imageId, x, y, width, height } = target ?? {};
-
-  // A service that is down is left alone for a while, so not every picker waits for it.
-  useEffect(() => {
-    if (unavailable !== "failed") {
-      return;
-    }
-    const timer = window.setTimeout(() => setUnavailable(null), RETRY_AFTER_MS);
-    return () => window.clearTimeout(timer);
-  }, [unavailable]);
 
   useEffect(() => {
     if (
-      unavailable ||
+      isOff ||
       boxId === undefined ||
       imageId === undefined ||
       x === undefined ||
@@ -50,37 +40,43 @@ export function useSkuSuggestions(target: SuggestionTarget | null): SkuSuggestio
     }
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      loadSkuSuggestions(imageId, { x, y, width, height }, controller.signal)
-        .then((found) => {
-          if (controller.signal.aborted) {
-            return;
-          }
-          if (found.state === "off") {
-            modelIsOff = true;
-            setUnavailable("off");
-          } else {
-            setAnswer({ boxId, found });
-          }
-        })
-        .catch(() => {
-          if (!controller.signal.aborted) {
-            setUnavailable("failed");
-          }
-        });
+      void ask(imageId, { x, y, width, height }, controller.signal).then((state) => {
+        if (!controller.signal.aborted) {
+          setIsOff(state.status === "off");
+          setAnswer({ boxId, state });
+        }
+      });
     }, SETTLE_MS);
     return () => {
       window.clearTimeout(timer);
       controller.abort();
+      // The suggestions were for the old shape, so they go before the new ones come.
+      setAnswer(null);
     };
-  }, [boxId, height, imageId, unavailable, width, x, y]);
+  }, [boxId, height, imageId, isOff, width, x, y]);
 
-  if (!target || unavailable === "off") {
+  if (!target || isOff) {
     return { status: "off" };
   }
-  if (unavailable === "failed") {
+  return answer?.boxId === target.boxId ? answer.state : { status: "waiting" };
+}
+
+async function ask(
+  imageId: string,
+  box: BoxGeometry,
+  signal: AbortSignal,
+): Promise<SkuSuggestionState> {
+  if (Date.now() < pausedUntil) {
     return { status: "failed" };
   }
-  return answer?.boxId === target.boxId
-    ? { status: "ready", ...answer.found }
-    : { status: "waiting" };
+  try {
+    const { state, skuIds, referencesWaiting } = await loadSkuSuggestions(imageId, box, signal);
+    modelIsOff = state === "off";
+    return modelIsOff ? { status: "off" } : { status: "ready", skuIds, referencesWaiting };
+  } catch {
+    if (!signal.aborted) {
+      pausedUntil = Date.now() + RETRY_AFTER_MS;
+    }
+    return { status: "failed" };
+  }
 }
