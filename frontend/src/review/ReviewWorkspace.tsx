@@ -1,28 +1,25 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { AnnotationWorkspace } from "../canvas/AnnotationWorkspace";
-import { isUuid, loadLiveFixture } from "../canvas/liveFixture";
-import { boxPositions, type CanvasFixture } from "../canvas/model";
+import { isUuid } from "../canvas/liveFixture";
+import { boxPositions } from "../canvas/model";
 import { PHOTO_STAYS_OPEN } from "../canvas/saveFailure";
 import type { SaveStatus } from "../canvas/useAnnotationAutosave";
 import { counted } from "../counted";
 import {
   approveReviewItems,
-  loadReviewQueue,
   ReviewApiError,
   signOffReview,
   submitReviewDecision,
   type ReviewItem,
   type ReviewQueue,
 } from "./api";
-import { filterQueue, NO_FILTER, type QueueFilter } from "./queueFilter";
 import { QueueFilters } from "./QueueFilters";
 import { ReviewItemCard } from "./ReviewItemCard";
 import { SkuLineupPanel } from "./SkuLineupPanel";
 import { UnfinishedPhotos } from "./UnfinishedPhotos";
 import { useReviewKeys, type ReviewCommand } from "./useReviewKeys";
-
-const PHOTO_UNAVAILABLE = "Review image unavailable";
+import { useReviewQueue } from "./useReviewQueue";
 
 type ReviewWorkspaceProps = {
   datasetVersionId: string | null;
@@ -37,21 +34,24 @@ export function ReviewWorkspace({
   datasetId = null,
   onSaveReady,
 }: ReviewWorkspaceProps) {
-  const [queue, setQueue] = useState<ReviewQueue | null>(null);
-  const [filter, setFilter] = useState<QueueFilter>(NO_FILTER);
-  const [selected, setSelected] = useState<ReviewItem | null>(null);
-  const [fixture, setFixture] = useState<CanvasFixture | null>(null);
-  // Remounts the canvas each time an item opens, because it picks its box on mount.
-  const [openCount, setOpenCount] = useState(0);
+  const {
+    queue,
+    filtered,
+    selected,
+    fixture,
+    openCount,
+    error,
+    setError,
+    selectItem,
+    refreshQueue,
+    neighbour,
+    changeFilter,
+  } = useReviewQueue(datasetVersionId);
   // Lives here because the canvas starts over with every item.
   const [boxListShown, setBoxListShown] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const flushRef = useRef<(() => Promise<boolean>) | null>(null);
-
-  const filtered = useMemo(() => filterQueue(queue?.items ?? [], filter), [queue, filter]);
-  const { shown } = filtered;
 
   const handleSaveStateChange = useCallback(
     (status: SaveStatus, flush: () => Promise<boolean>) => {
@@ -60,7 +60,7 @@ export function ReviewWorkspace({
         setError((current) => (current === PHOTO_STAYS_OPEN ? null : current));
       }
     },
-    [],
+    [setError],
   );
 
   const saveEdits = useCallback(async (): Promise<boolean> => {
@@ -69,7 +69,7 @@ export function ReviewWorkspace({
       setError(PHOTO_STAYS_OPEN);
     }
     return saved;
-  }, []);
+  }, [setError]);
 
   useEffect(() => onSaveReady?.(saveEdits), [onSaveReady, saveEdits]);
 
@@ -83,85 +83,6 @@ export function ReviewWorkspace({
     setBusy(false);
   }
 
-  // The item and its photo change together, so the canvas never shows one with the other.
-  async function openItem(item: ReviewItem | null) {
-    const loaded = item ? await loadLiveFixture(item.imageId) : null;
-    setSelected(item);
-    setFixture(loaded);
-    setOpenCount((count) => count + 1);
-  }
-
-  async function refreshQueue(
-    preferredAnnotationId: string | null = selected?.annotationId ?? null,
-  ) {
-    if (!datasetVersionId) {
-      return;
-    }
-    let loaded: ReviewQueue;
-    try {
-      loaded = await loadReviewQueue(datasetVersionId);
-    } catch (requestError) {
-      setError(reviewErrorMessage(requestError));
-      return;
-    }
-    setQueue(loaded);
-    const candidates = filterQueue(loaded.items, filter).shown;
-    const next =
-      candidates.find((item) => item.annotationId === preferredAnnotationId) ??
-      candidates[0] ??
-      null;
-    if (!(await selectItem(next))) {
-      // The item that was open may have left the queue, so no decision can land on it.
-      await openItem(null);
-    }
-  }
-
-  useEffect(() => {
-    if (!datasetVersionId) {
-      return;
-    }
-    let active = true;
-    async function loadInitialQueue() {
-      try {
-        const loaded = await loadReviewQueue(datasetVersionId!);
-        const first = loaded.items[0] ?? null;
-        const photo = first && (await loadLiveFixture(first.imageId).catch(() => null));
-        if (active) {
-          setQueue(loaded);
-          setSelected(photo && first);
-          setFixture(photo);
-          setError(first && !photo ? PHOTO_UNAVAILABLE : null);
-        }
-      } catch (requestError) {
-        if (active) {
-          setError(reviewErrorMessage(requestError));
-        }
-      }
-    }
-    void loadInitialQueue();
-    return () => {
-      active = false;
-    };
-  }, [datasetVersionId]);
-
-  // Keeps the open item and says so when the photo cannot load.
-  async function selectItem(item: ReviewItem | null): Promise<boolean> {
-    try {
-      await openItem(item);
-      setError(null);
-      return true;
-    } catch {
-      setError(PHOTO_UNAVAILABLE);
-      return false;
-    }
-  }
-
-  // The item at a distance from the open one, in the order shown.
-  function neighbour(distance: number): ReviewItem | undefined {
-    const index = shown.findIndex((item) => item.annotationId === selected?.annotationId);
-    return shown[index + distance];
-  }
-
   async function decide(decision: "approve" | "flag") {
     if (!datasetVersionId || !selected) {
       return;
@@ -172,17 +93,6 @@ export function ReviewWorkspace({
       await refreshQueue(next?.annotationId ?? null);
     } catch (requestError) {
       setError(decisionErrorMessage(requestError));
-    }
-  }
-
-  // The open item always stays one of those shown, because decisions act on it.
-  async function changeFilter(wanted: QueueFilter) {
-    const matching = filterQueue(queue?.items ?? [], wanted).shown;
-    const keepsOpenItem = matching.some(
-      (item) => item.annotationId === selected?.annotationId,
-    );
-    if (keepsOpenItem || (await selectItem(matching[0]!))) {
-      setFilter(wanted);
     }
   }
 
@@ -299,7 +209,7 @@ export function ReviewWorkspace({
           className="review-list"
           key={`${filtered.filter.reason}:${filtered.filter.sku}`}
         >
-          {shown.map((item, index) => (
+          {filtered.shown.map((item, index) => (
             <ReviewItemCard
               key={item.annotationId}
               item={item}
@@ -407,20 +317,4 @@ function assignedSkuId(item: ReviewItem | null): string | null {
     return null;
   }
   return item.skuId;
-}
-
-function reviewErrorMessage(error: unknown): string {
-  if (!(error instanceof ReviewApiError)) {
-    return "Review queue unavailable";
-  }
-  if (error.code === "invalid_id") {
-    return "The dataset version in the URL is invalid.";
-  }
-  if (error.code === "dataset_version_not_found") {
-    return "That dataset version does not exist in the local database.";
-  }
-  if (error.code === "review_version_frozen") {
-    return "That snapshot was frozen before QA sign-off and cannot be reviewed here.";
-  }
-  return "Review queue unavailable";
 }
