@@ -25,6 +25,8 @@ type ReviewWorkspaceProps = {
   datasetVersionId: string | null;
   // Links the unfinished photos to their project; a bare version URL has none.
   datasetId?: string | null;
+  // Whose unsaved edits the canvas keeps.
+  username?: string;
   // Hands the app a way to save the canvas edits before it leaves the review.
   onSaveReady?: (save: () => Promise<boolean>) => void;
 };
@@ -32,6 +34,7 @@ type ReviewWorkspaceProps = {
 export function ReviewWorkspace({
   datasetVersionId,
   datasetId = null,
+  username,
   onSaveReady,
 }: ReviewWorkspaceProps) {
   const {
@@ -264,6 +267,7 @@ export function ReviewWorkspace({
             openOnAnnotationId={selected?.annotationId}
             hideBoxList={!boxListShown}
             locked={busy}
+            username={username}
             besideReviewQueue
             onSaveStateChange={handleSaveStateChange}
             key={openCount}

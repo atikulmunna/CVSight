@@ -52,11 +52,13 @@ vi.mock("../canvas/AnnotationWorkspace", () => ({
     openOnAnnotationId,
     hideBoxList,
     locked,
+    username,
     onSaveStateChange,
   }: {
     openOnAnnotationId?: string;
     hideBoxList?: boolean;
     locked?: boolean;
+    username?: string;
     onSaveStateChange?: (status: string, flush: () => Promise<boolean>) => void;
   }) {
     const [selected, setSelected] = useState(openOnAnnotationId);
@@ -67,6 +69,7 @@ vi.mock("../canvas/AnnotationWorkspace", () => ({
         data-selected={selected}
         data-box-list={hideBoxList ? "hidden" : "shown"}
         data-locked={locked}
+        data-username={username}
       >
         <button type="button" onClick={() => setSelected("another-box")}>
           Select another box
@@ -215,6 +218,16 @@ describe("ReviewWorkspace", () => {
     fireEvent.click(queueItem(2));
     await waitFor(() =>
       expect(canvas()).toHaveAttribute("data-selected", OTHER_ANNOTATION_ID),
+    );
+  });
+
+  it("tells the canvas whose unsaved edits to keep", async () => {
+    mocks.loadReviewQueue.mockResolvedValue(threeItemQueue());
+    render(<ReviewWorkspace datasetVersionId={VERSION_ID} username="ana" />);
+
+    expect(await screen.findByTestId("review-correction-canvas")).toHaveAttribute(
+      "data-username",
+      "ana",
     );
   });
 

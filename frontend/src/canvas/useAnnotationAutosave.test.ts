@@ -25,6 +25,40 @@ afterEach(() => {
 });
 
 describe("useAnnotationAutosave", () => {
+  it("gives a draft back only to the account that made it", async () => {
+    const ana = openPhoto("ana");
+    act(() => moveTo(ana.result.current, "box-1", 40));
+    ana.unmount();
+
+    const ben = openPhoto("ben");
+    await act(() => ben.result.current.flush());
+    expect(ben.result.current.message).toBe("All changes saved");
+    expect(boxOf(ben.result.current, "box-1").x).not.toBe(40);
+    expect(server.requests).toEqual([]);
+    act(() => moveTo(ben.result.current, "box-2", 60));
+    await act(() => ben.result.current.flush());
+
+    const anaAgain = openPhoto("ana");
+    expect(anaAgain.result.current.message).toBe("Recovered local work");
+    await act(() => anaAgain.result.current.flush());
+    expect(server.box("box-1").x).toBe(40);
+    expect(server.box("box-2").x).toBe(60);
+  });
+
+  it("recovers a draft from before drafts had an account, once", async () => {
+    const before = openPhoto();
+    act(() => moveTo(before.result.current, "box-1", 40));
+    before.unmount();
+
+    const ana = openPhoto("ana");
+    expect(ana.result.current.message).toBe("Recovered local work");
+    act(() => moveTo(ana.result.current, "box-2", 60));
+    ana.unmount();
+
+    expect(openPhoto("ben").result.current.message).toBe("All changes saved");
+    expect(boxOf(openPhoto("ana").result.current, "box-1").x).toBe(40);
+  });
+
   it("sets a refused box aside and keeps saving the others", async () => {
     const { result } = openPhoto();
 
@@ -486,12 +520,12 @@ describe("useAnnotationAutosave", () => {
 
 type Autosave = ReturnType<typeof useAnnotationAutosave>;
 
-function openPhoto() {
+function openPhoto(username?: string) {
   const fixture = {
     ...DEMO_FIXTURE,
     annotations: ["box-1", "box-2"].map((id) => localCopy(server.box(id))),
   };
-  const hook = renderHook(() => useAnnotationAutosave(fixture));
+  const hook = renderHook(() => useAnnotationAutosave(fixture, username));
   act(() => hook.result.current.setMode("manual"));
   return hook;
 }
