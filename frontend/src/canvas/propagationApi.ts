@@ -4,6 +4,9 @@ import type { AnnotationBox } from "./model";
 
 type Fetcher = typeof fetch;
 
+// The most crops the server queues in one request.
+const EMBEDDING_BATCH = 250;
+
 export type HardPair = {
   skuId: string;
   name: string;
@@ -65,16 +68,22 @@ export async function queuePropagationEmbeddings(
   const annotationIds = annotations
     .map((annotation) => annotation.serverId)
     .filter((annotationId): annotationId is string => annotationId !== null);
-  const body = await request(
-    "/api/propagation/embeddings",
-    {
-      method: "POST",
-      headers: jsonHeaders(),
-      body: JSON.stringify({ annotation_ids: annotationIds }),
-    },
-    fetcher,
-  );
-  return summarizeQueue(array(record(body).results, "queue results").map(record));
+  const outcomes: Array<Record<string, unknown>> = [];
+  for (let start = 0; start < annotationIds.length; start += EMBEDDING_BATCH) {
+    const body = await request(
+      "/api/propagation/embeddings",
+      {
+        method: "POST",
+        headers: jsonHeaders(),
+        body: JSON.stringify({
+          annotation_ids: annotationIds.slice(start, start + EMBEDDING_BATCH),
+        }),
+      },
+      fetcher,
+    );
+    outcomes.push(...array(record(body).results, "queue results").map(record));
+  }
+  return summarizeQueue(outcomes);
 }
 
 export async function createPropagationSuggestions(
