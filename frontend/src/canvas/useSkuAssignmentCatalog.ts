@@ -32,9 +32,7 @@ export function useSkuAssignmentCatalog({
   const [skus, setSkus] = useState<Sku[]>(DEMO_SKUS);
   const [query, setQuery] = useState("");
   const [recents, setRecents] = useState(() => storedIds());
-  const [source, setSource] = useState<"loading" | "live" | "fixture">(
-    enabled ? "loading" : "fixture",
-  );
+  const [source, setSource] = useState<"loading" | "live" | "fixture">("loading");
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {

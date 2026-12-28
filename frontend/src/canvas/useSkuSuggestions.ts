@@ -39,6 +39,8 @@ export function useSkuSuggestions(target: SuggestionTarget | null): SkuSuggestio
       return;
     }
     const controller = new AbortController();
+    // During a pause the answer is known, so the catalog shows at once.
+    const delay = Date.now() < pausedUntil ? 0 : SETTLE_MS;
     const timer = window.setTimeout(() => {
       void ask(imageId, { x, y, width, height }, controller.signal).then((state) => {
         if (!controller.signal.aborted) {
@@ -46,7 +48,7 @@ export function useSkuSuggestions(target: SuggestionTarget | null): SkuSuggestio
           setAnswer({ boxId, state });
         }
       });
-    }, SETTLE_MS);
+    }, delay);
     return () => {
       window.clearTimeout(timer);
       controller.abort();

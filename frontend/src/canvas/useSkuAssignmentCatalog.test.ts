@@ -195,8 +195,23 @@ describe("the SKU picker's list", () => {
     rerender({ ...picker, box: { ...box, id: "other-box", width: box.width + 9 } });
     expect(names(result)).toEqual([]);
     await settle();
-    await answer(2, "sku-3");
+    rerender({ ...picker, box: { ...box, id: "other-box", width: box.width + 18 } });
+    await settle();
+    await answer(2, "sku-1");
+    expect(result.current.suggestions.status).toBe("waiting");
+    await answer(3, "sku-3");
     expect(names(result)[0]).toBe("Date Bar");
+  });
+
+  it("says the catalog is loading when the picker first opens", () => {
+    vi.stubGlobal("fetch", () => new Promise(() => undefined));
+    const { result, rerender } = renderHook((props) => useSkuAssignmentCatalog(props), {
+      initialProps: { ...picker, enabled: false, picking: false },
+    });
+
+    rerender(picker);
+
+    expect(result.current.source).toBe("loading");
   });
 
   it("never offers the demo catalog for a photo on the server", async () => {
