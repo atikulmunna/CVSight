@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 
 import type { AuthSession } from "../auth/api";
+import { counted } from "../counted";
 import { Link } from "../Link";
 import { usePageTitle } from "../usePageTitle";
 import { isMissingProject, loadProject, type ProjectSummary } from "./api";
@@ -165,7 +166,7 @@ function VersionsContent({
           <span className={`project-version-state ${working ? "open" : "frozen"}`}>
             {working
               ? "Working version open"
-              : `${releases.length} immutable ${releases.length === 1 ? "release" : "releases"}`}
+              : counted(releases.length, "immutable release")}
           </span>
         }
       />
@@ -281,7 +282,7 @@ function ReleaseCard({ version, number }: { version: ProjectVersion; number: num
       </div>
       {signed ? (
         <p className="release-review-note">
-          {signed.reviewedAnnotationCount} reviewed {signed.reviewedAnnotationCount === 1 ? "annotation" : "annotations"} · {signed.riskItemCount} {signed.riskItemCount === 1 ? "risk item" : "risk items"} resolved
+          {counted(signed.reviewedAnnotationCount, "reviewed annotation")} · {counted(signed.riskItemCount, "risk item")} resolved
           {leftOut > 0 && ` · ${unfinishedPhotos(leftOut)} left out`}
         </p>
       ) : (
@@ -320,7 +321,7 @@ function reviewStatusLabel(
 }
 
 function unfinishedPhotos(count: number): string {
-  return `${count} unfinished ${count === 1 ? "photo" : "photos"}`;
+  return counted(count, "unfinished photo");
 }
 
 function reviewStatusDetail(
@@ -338,7 +339,7 @@ function reviewStatusDetail(
   if (count === 0) {
     return risks;
   }
-  return `${risks} ${count} ${count === 1 ? "photo is" : "photos are"} unfinished.`;
+  return `${risks} ${counted(count, "photo is", "photos are")} unfinished.`;
 }
 
 function formatDate(value: string): string {

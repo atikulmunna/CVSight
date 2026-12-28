@@ -72,7 +72,7 @@ class ReviewSignoffBlockedError(ValueError):
 
 
 class ReviewSignoffUnfinishedError(ValueError):
-    """Raised when the unfinished photos are not the ones the reviewer left out."""
+    """Raised when the number of unfinished photos is not the number the reviewer left out."""
 
 
 class ReviewSignoffEmptyError(ValueError):

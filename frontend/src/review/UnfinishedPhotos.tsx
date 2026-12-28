@@ -1,5 +1,6 @@
 import { useState } from "react";
 
+import { counted } from "../counted";
 import { workspacePath } from "../projects/paths";
 import type { ReviewQueue } from "./api";
 
@@ -18,14 +19,14 @@ export function UnfinishedPhotos({
 }) {
   const [confirming, setConfirming] = useState(false);
   const count = queue.unfinishedImageCount;
-  const photos = `${count} ${count === 1 ? "photo" : "photos"}`;
+  const photos = counted(count, "photo");
   const unlistedCount = count - queue.unfinishedImages.length;
   const queueIsClear = queue.unresolvedCount === 0;
   const canLeaveOut = queueIsClear && count < queue.imageCount;
 
   return (
     <details className="review-unfinished" open={queueIsClear}>
-      <summary>{`${count} unfinished ${count === 1 ? "photo" : "photos"}`}</summary>
+      <summary>{counted(count, "unfinished photo")}</summary>
       <p>
         {canLeaveOut
           ? "Mark each photo reviewed, or leave them out of this release."
