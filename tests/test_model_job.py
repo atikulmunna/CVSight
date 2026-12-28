@@ -5,10 +5,12 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+import pytest
 from sqlalchemy import Engine, delete, func, insert, select
 
 from shelfsight_api.data_model import create_annotation
 from shelfsight_api.job_service import enqueue_job, get_job
+from shelfsight_api.model_adapters import AdapterExecutionError
 from shelfsight_api.model_service import (
     ModelService,
     ResolvedModelImage,
@@ -25,6 +27,55 @@ from shelfsight_api.models import (
     worker_heartbeats,
 )
 from shelfsight_api.worker import JobWorker
+
+
+@pytest.mark.parametrize(
+    ("code", "seconds"),
+    [("model_runtime_unavailable", 120), ("model_runtime_failed", 1)],
+)
+def test_a_job_outlives_a_restart_of_its_model_service(
+    database_engine: Engine,
+    code: str,
+    seconds: int,
+) -> None:
+    class UnreachableAdapter:
+        def execute(self, _request: object, _image_path: Path | None) -> Mapping[str, Any]:
+            raise AdapterExecutionError(code, "no answer", retryable=True)
+
+    service = ModelService(
+        {"known_sku_detector": UnreachableAdapter()},
+        lambda image: ResolvedModelImage(Path("unused"), image.sha256, image.width, image.height),
+    )
+    with database_engine.begin() as connection:
+        connection.execute(delete(worker_heartbeats))
+        connection.execute(delete(jobs))
+        job, _ = enqueue_job(
+            connection,
+            "detect",
+            f"restart:{uuid4()}",
+            {
+                "request_id": "restart",
+                "operation": "detect",
+                "image": {
+                    "image_id": str(uuid4()),
+                    "sha256": "a" * 64,
+                    "width": 100,
+                    "height": 80,
+                },
+                "model_role": "known_sku_detector",
+            },
+        )
+
+    JobWorker(database_engine, "restart-worker", model_job_definitions(service)).run_once()
+
+    with database_engine.begin() as connection:
+        waiting = get_job(connection, job["id"])
+        connection.execute(delete(jobs))
+        connection.execute(delete(worker_heartbeats))
+    assert waiting["state"] == "queued"
+    assert waiting["error_code"] == code
+    delay = (waiting["available_at"] - waiting["updated_at"]).total_seconds()
+    assert delay == seconds
 
 
 def test_model_failure_cannot_mutate_existing_annotations(

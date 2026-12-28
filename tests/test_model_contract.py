@@ -7,6 +7,7 @@ from uuid import uuid4
 
 import pytest
 
+from shelfsight_api.config import EMBEDDER_RUNTIME_URL_ENV
 from shelfsight_api.model_adapters import (
     FakeModelAdapter,
     ModelAdapter,
@@ -22,7 +23,6 @@ from shelfsight_api.model_contract import (
 from shelfsight_api.model_runtime import (
     CLIP_MODEL_ROOT_ENV,
     DETECTOR_RUNTIME_URL_ENV,
-    EMBEDDER_RUNTIME_URL_ENV,
     RFDETR_CHECKPOINT_ENV,
     RFDETR_VERSION_ENV,
     SAM3_CHECKPOINT_ENV,

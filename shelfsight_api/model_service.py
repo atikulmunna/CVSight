@@ -47,6 +47,9 @@ from shelfsight_api.worker import (
 MAX_MODEL_REQUEST_BYTES = 64 * 1024
 MAX_MODEL_RESPONSE_BYTES = 256 * 1024
 MAX_MODEL_IMAGE_BYTES = 50 * 1024 * 1024
+# With three attempts, a job outlives about four minutes without its model service, which
+# is enough for a restart.
+UNREACHABLE_RETRY_SECONDS = 120
 
 
 class ModelServiceError(RuntimeError):
@@ -284,6 +287,11 @@ def model_job_definitions(
                 error.code,
                 error.message,
                 retryable=error.retryable,
+                retry_delay_seconds=(
+                    UNREACHABLE_RETRY_SECONDS
+                    if error.code == "model_runtime_unavailable"
+                    else None
+                ),
             ) from error
 
     writers = result_writers or {}

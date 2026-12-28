@@ -57,6 +57,8 @@ services:
       # reached from the container as http://host.docker.internal:PORT.
       SHELFSIGHT_SEGMENTER_URL: ${SHELFSIGHT_SEGMENTER_URL:-}
       SHELFSIGHT_SEGMENTER_TOKEN: ${SHELFSIGHT_SEGMENTER_TOKEN:-}
+      # Optional: the image model below, for the suggestions in the SKU picker.
+      SHELFSIGHT_EMBEDDER_RUNTIME_URL: ${SHELFSIGHT_EMBEDDER_RUNTIME_URL:-}
     volumes:
       - storage:/data
       # Datasets to import sit in this folder next to compose.yaml; the API only reads it.
@@ -88,8 +90,9 @@ services:
         condition: service_completed_successfully
     logging: *logging
 
-  # Optional: the image model behind Propagate. COMPOSE_PROFILES=embedder in .env turns it
-  # on. Only the worker reaches it, so it publishes no port.
+  # Optional: the image model behind Propagate and SKU suggestions.
+  # COMPOSE_PROFILES=embedder in .env turns it on. Only the API and the worker reach it, so
+  # it publishes no port.
   embedder:
     profiles: ["embedder"]
     build:

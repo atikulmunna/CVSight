@@ -3,11 +3,28 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { loadCatalog } from "../catalog/api";
 import { DEMO_SKUS } from "../catalog/demoCatalog";
 import { searchSkus, type Sku } from "../catalog/model";
+import type { AnnotationBox, FixtureImage } from "./model";
+import { useSkuSuggestions, type SuggestionTarget } from "./useSkuSuggestions";
 
 const RECENTS_KEY = "shelfsight:sku-recents";
 const MAX_RECENTS = 12;
+// The number keys reach nine.
+const MAX_CANDIDATES = 9;
 
-export function useSkuAssignmentCatalog(enabled: boolean) {
+type SkuAssignmentCatalogOptions = {
+  enabled: boolean;
+  // Whether the picker is open on the box.
+  picking: boolean;
+  box: AnnotationBox | null;
+  images: FixtureImage[];
+};
+
+export function useSkuAssignmentCatalog({
+  enabled,
+  picking,
+  box,
+  images,
+}: SkuAssignmentCatalogOptions) {
   const [skus, setSkus] = useState<Sku[]>(DEMO_SKUS);
   const [query, setQuery] = useState("");
   const [recents, setRecents] = useState(() => storedIds());
@@ -42,14 +59,27 @@ export function useSkuAssignmentCatalog(enabled: boolean) {
     () => skus.filter((sku) => sku.status === "active"),
     [skus],
   );
-  const candidates = useMemo(
-    () =>
-      searchSkus(
-        activeSkus.filter((sku) => !sku.isUnknown),
-        query,
-      ).slice(0, 9),
+  const matches = useMemo(
+    () => searchSkus(activeSkus.filter((sku) => !sku.isUnknown), query),
     [activeSkus, query],
   );
+  const suggestions = useSkuSuggestions(
+    picking && source === "live" ? suggestionTarget(box, images) : null,
+  );
+  // A search is the reviewer's own choice, so suggestions only fill the unsearched list.
+  const suggestedIds =
+    query === "" && suggestions.status === "ready" ? suggestions.skuIds : [];
+  const suggested = suggestedIds
+    .map((id) => matches.find((sku) => sku.id === id))
+    .filter((sku) => sku !== undefined);
+  // Nothing can be picked from a list that is about to move.
+  const candidates =
+    query === "" && suggestions.status === "waiting"
+      ? []
+      : [...suggested, ...matches.filter((sku) => !suggested.includes(sku))].slice(
+          0,
+          MAX_CANDIDATES,
+        );
   const recentSkus = useMemo(() => {
     const byId = new Map(activeSkus.map((sku) => [sku.id, sku]));
     return recents
@@ -75,6 +105,9 @@ export function useSkuAssignmentCatalog(enabled: boolean) {
 
   return {
     candidates,
+    // How many of the candidates, from the first, are suggestions.
+    suggestedCount: suggested.length,
+    suggestions,
     query,
     setQuery,
     recentSkus,
@@ -82,6 +115,25 @@ export function useSkuAssignmentCatalog(enabled: boolean) {
     source,
     searchInputRef,
     remember,
+  };
+}
+
+// The box in its photo's own pixels, or null for a photo that is not on the server.
+function suggestionTarget(
+  box: AnnotationBox | null,
+  images: FixtureImage[],
+): SuggestionTarget | null {
+  const image = box && images[box.imageIndex];
+  if (!image || !box.imageId) {
+    return null;
+  }
+  return {
+    boxId: box.id,
+    imageId: box.imageId,
+    x: box.x - image.x,
+    y: box.y - image.y,
+    width: box.width,
+    height: box.height,
   };
 }
 

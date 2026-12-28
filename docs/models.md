@@ -103,9 +103,10 @@ overlap with the hint. It does not expose point prompts or persist masks.
 
 ### Image model
 
-Propagate and SKU candidates compare products by CLIP embeddings, which the worker
-computes in `embed` jobs. The model is optional and off by default. Without it those jobs
-wait, and everything else works as usual.
+Propagate and the SKU suggestions in the picker compare products by CLIP embeddings. The
+worker computes them in `embed` jobs, and the API asks for the one box whose picker is
+open. The model is optional and off by default. Without it those jobs wait, the picker
+lists the plain catalog, and everything else works as usual.
 
 With `compose.yaml`, add two lines to `.env`:
 
@@ -114,7 +115,7 @@ COMPOSE_PROFILES=embedder
 SHELFSIGHT_EMBEDDER_RUNTIME_URL=http://embedder:8094
 ```
 
-Then start the model first, and give the worker its address once it is ready:
+Then start the model first, and give the API and the worker its address once it is ready:
 
 ```sh
 docker compose build
@@ -124,9 +125,9 @@ docker compose up -d
 
 The second command returns when the model is ready. If a slow download makes it report the
 service as unhealthy, the download still goes on, so run it again. In the other order,
-jobs that are already waiting would fail while the model downloads. A job gives up after three failed
-attempts in a few seconds, for example during a restart of the service, and an owner can
-then retry it on the Jobs page.
+jobs that are already waiting could fail while the model downloads. A job that cannot
+reach its model service tries again after two minutes, three times in all, so a restart
+of the service does not fail it. After that an owner can retry it on the Jobs page.
 
 The service is `runtimes/clip_embedder`. It publishes no port and needs no GPU: one crop
 takes a fraction of a second on a CPU, and the service uses about 1.2 GB of memory. The
@@ -145,11 +146,11 @@ uv pip install --python .venv-embedder --torch-backend cpu \
 ```
 
 On Windows, Python is at `.venv-embedder\Scripts\python.exe`. Then set
-`SHELFSIGHT_EMBEDDER_RUNTIME_URL=http://127.0.0.1:8094` for the worker. The service has no
-sign-in, so keep it on an address that only the worker reaches.
+`SHELFSIGHT_EMBEDDER_RUNTIME_URL=http://127.0.0.1:8094` for the API and the worker. The
+service has no sign-in, so keep it on an address that only they reach.
 
 A worker that has PyTorch and Transformers can also load CLIP itself, on a CUDA GPU if
-there is one:
+there is one. That covers Propagate; suggestions in the picker need the service:
 
 ```text
 SHELFSIGHT_CLIP_MODEL_ROOT=path/to/openai-clip-vit-base-patch32-snapshot

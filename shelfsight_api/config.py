@@ -19,6 +19,7 @@ AUTH_USERS_ENV = "SHELFSIGHT_AUTH_USERS"
 SESSION_COOKIE_SECURE_ENV = "SHELFSIGHT_SESSION_COOKIE_SECURE"
 SEGMENTER_URL_ENV = "SHELFSIGHT_SEGMENTER_URL"
 SEGMENTER_TOKEN_ENV = "SHELFSIGHT_SEGMENTER_TOKEN"
+EMBEDDER_RUNTIME_URL_ENV = "SHELFSIGHT_EMBEDDER_RUNTIME_URL"
 MIN_SEGMENTER_TOKEN_LENGTH = 32
 USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 Role = Literal["owner", "annotator", "reviewer"]
@@ -59,6 +60,11 @@ def get_segmenter_settings(
             f"at least {MIN_SEGMENTER_TOKEN_LENGTH} characters"
         )
     return SegmenterSettings(url=url.rstrip("/"), token=token)
+
+
+def get_embedder_runtime_url() -> str | None:
+    """The image model service, or None when none is configured."""
+    return os.environ.get(EMBEDDER_RUNTIME_URL_ENV, "").strip() or None
 
 
 def get_database_url(environ: Mapping[str, str] | None = None) -> str:

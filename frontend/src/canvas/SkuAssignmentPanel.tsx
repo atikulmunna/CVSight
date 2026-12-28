@@ -1,13 +1,17 @@
-import type { RefObject } from "react";
+import { Fragment, type RefObject } from "react";
 
 import { hierarchyPath, type Sku } from "../catalog/model";
 import type { AnnotationBox } from "./model";
+import type { SkuSuggestionState } from "./useSkuSuggestions";
 
 type SkuAssignmentPanelProps = {
   box: AnnotationBox;
   // How many selected product boxes an assignment names, when more than this one.
   targetCount?: number;
   candidates: Sku[];
+  // How many of the candidates, from the first, are suggestions.
+  suggestedCount: number;
+  suggestions: SkuSuggestionState;
   query: string;
   recentSkus: Sku[];
   unknownSku: Sku | null;
@@ -25,6 +29,8 @@ export function SkuAssignmentPanel({
   box,
   targetCount = 1,
   candidates,
+  suggestedCount,
+  suggestions,
   query,
   recentSkus,
   unknownSku,
@@ -37,6 +43,7 @@ export function SkuAssignmentPanel({
   onClose,
   onRemove,
 }: SkuAssignmentPanelProps) {
+  const note = suggestionNote(suggestions, query);
   return (
     <section
       className={`sku-assignment-panel${variant === "popover" ? " is-popover" : ""}`}
@@ -94,33 +101,20 @@ export function SkuAssignmentPanel({
         </div>
       )}
 
-      <div className="candidate-list" aria-label="SKU candidates">
-        {candidates.map((sku, index) => (
-          <button
-            type="button"
-            className={sku.id === box.skuId ? "is-assigned" : ""}
-            onClick={() => onAssign(sku)}
-            key={sku.id}
-          >
-            <span className="candidate-key">{index + 1}</span>
-            {variant === "panel" &&
-              (sku.referenceImages[0] ? (
-                <img src={sku.referenceImages[0].thumbnailUrl} alt="" />
-              ) : (
-                <span className="reference-placeholder" aria-hidden="true">
-                  {sku.name.charAt(0)}
-                </span>
-              ))}
-            <span className="candidate-copy">
-              <strong>{sku.name}</strong>
-              <span>{hierarchyPath(sku) || sku.upc || "No catalog hierarchy"}</span>
-            </span>
-          </button>
-        ))}
-        {candidates.length === 0 && (
-          <p className="assignment-empty">No active SKU matches this search.</p>
-        )}
-      </div>
+      {note && (
+        <p className="suggestion-note" role="status">
+          {note}
+        </p>
+      )}
+
+      <CandidateList
+        candidates={candidates}
+        suggestedCount={suggestedCount}
+        assignedId={box.skuId}
+        withPhotos={variant === "panel"}
+        emptyText={note ? null : "No active SKU matches this search."}
+        onAssign={onAssign}
+      />
 
       {variant === "panel" && <ReferenceImages sku={candidates[0] ?? null} />}
 
@@ -148,6 +142,80 @@ export function SkuAssignmentPanel({
       </div>
     </section>
   );
+}
+
+function CandidateList({
+  candidates,
+  suggestedCount,
+  assignedId,
+  withPhotos,
+  emptyText,
+  onAssign,
+}: {
+  candidates: Sku[];
+  suggestedCount: number;
+  assignedId: string | null;
+  withPhotos: boolean;
+  emptyText: string | null;
+  onAssign: (sku: Sku) => void;
+}) {
+  return (
+    <div className="candidate-list" aria-label="SKU candidates">
+      {candidates.map((sku, index) => (
+        <Fragment key={sku.id}>
+          {suggestedCount > 0 && index === 0 && (
+            <span className="candidate-group">Suggested</span>
+          )}
+          {suggestedCount > 0 && index === suggestedCount && (
+            <span className="candidate-group">Catalog</span>
+          )}
+          <button
+            type="button"
+            className={sku.id === assignedId ? "is-assigned" : ""}
+            onClick={() => onAssign(sku)}
+          >
+            <span className="candidate-key">{index + 1}</span>
+            {withPhotos &&
+              (sku.referenceImages[0] ? (
+                <img src={sku.referenceImages[0].thumbnailUrl} alt="" />
+              ) : (
+                <span className="reference-placeholder" aria-hidden="true">
+                  {sku.name.charAt(0)}
+                </span>
+              ))}
+            <span className="candidate-copy">
+              <strong>{sku.name}</strong>
+              <span>{hierarchyPath(sku) || sku.upc || "No catalog hierarchy"}</span>
+            </span>
+          </button>
+        </Fragment>
+      ))}
+      {candidates.length === 0 && emptyText && (
+        <p className="assignment-empty">{emptyText}</p>
+      )}
+    </div>
+  );
+}
+
+// What the reviewer should know about the suggestions, or null when they speak for
+// themselves. A search hides them.
+function suggestionNote(suggestions: SkuSuggestionState, query: string): string | null {
+  if (suggestions.status === "off" || query !== "") {
+    return null;
+  }
+  if (suggestions.status === "waiting") {
+    return "Looking for similar products...";
+  }
+  if (suggestions.status === "failed") {
+    return "Suggestions are unavailable right now.";
+  }
+  const { referencesWaiting, skuIds } = suggestions;
+  if (referencesWaiting > 0) {
+    return referencesWaiting === 1
+      ? "1 reference photo is not ready to be compared yet."
+      : `${referencesWaiting} reference photos are not ready to be compared yet.`;
+  }
+  return skuIds.length === 0 ? "Add reference photos to SKUs to get suggestions." : null;
 }
 
 function ReferenceImages({ sku }: { sku: Sku | null }) {

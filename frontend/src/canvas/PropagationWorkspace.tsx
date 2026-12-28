@@ -335,16 +335,24 @@ function CandidateCard({
       onClick={onToggle}
     >
       <span className="propagation-crop">
-        <img
-          src={candidate.imageUrl}
-          alt=""
+        {/* The largest window with the box's proportions that fits the card. */}
+        <span
           style={{
-            width: `${(candidate.imageWidth / candidate.width) * 100}%`,
-            height: `${(candidate.imageHeight / candidate.height) * 100}%`,
-            left: `${(-candidate.x / candidate.width) * 100}%`,
-            top: `${(-candidate.y / candidate.height) * 100}%`,
+            aspectRatio: `${candidate.width} / ${candidate.height}`,
+            width: `min(100cqw, ${(candidate.width / candidate.height) * 100}cqh)`,
           }}
-        />
+        >
+          <img
+            src={candidate.imageUrl}
+            alt=""
+            style={{
+              width: `${(candidate.imageWidth / candidate.width) * 100}%`,
+              height: `${(candidate.imageHeight / candidate.height) * 100}%`,
+              left: `${(-candidate.x / candidate.width) * 100}%`,
+              top: `${(-candidate.y / candidate.height) * 100}%`,
+            }}
+          />
+        </span>
       </span>
       <span className="propagation-card-meta">
         <strong>{Math.round(candidate.score * 100)}%</strong>

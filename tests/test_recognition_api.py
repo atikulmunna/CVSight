@@ -11,18 +11,19 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine, delete, func, insert, select
 
 from shelfsight_api.app import app
+from shelfsight_api.config import EMBEDDER_RUNTIME_URL_ENV
 from shelfsight_api.data_model import append_annotation_revision, create_annotation
 from shelfsight_api.job_service import get_job
-from shelfsight_api.model_adapters import ClipImageEmbedderAdapter
+from shelfsight_api.model_adapters import AdapterExecutionError, ClipImageEmbedderAdapter
 from shelfsight_api.model_contract import (
     AnnotationEmbeddingTarget,
     EmbedRequest,
+    ModelRequest,
     SkuReferenceEmbeddingTarget,
 )
 from shelfsight_api.model_runtime import (
     CLIP_MODEL_ROOT_ENV,
     DETECTOR_RUNTIME_URL_ENV,
-    EMBEDDER_RUNTIME_URL_ENV,
     RFDETR_CHECKPOINT_ENV,
     SAM3_CHECKPOINT_ENV,
     configured_model_job_definitions,
@@ -419,6 +420,155 @@ def test_unaccepted_annotation_cannot_be_embedded(
 
     assert response.status_code == 409
     assert response.json()["detail"]["code"] == "invalid_annotation_state"
+
+
+def test_suggestions_for_an_unsaved_box_rank_the_skus_by_reference_photos(
+    database_engine: Engine,
+    recognition_target: dict[str, Any],
+    image_model: ImageModel,
+) -> None:
+    image_model.vector = _unit_vector(1)
+
+    first = _suggest(recognition_target["image_id"])
+    repeated = _suggest(recognition_target["image_id"])
+
+    # The references were added before the model was, so the first request queues them.
+    assert first.status_code == 200
+    assert first.json() == {"state": "ready", "suggestions": [], "references_waiting": 3}
+    assert repeated.json()["references_waiting"] == 3
+    with database_engine.connect() as connection:
+        queued = connection.execute(select(func.count()).select_from(jobs)).scalar_one()
+    assert queued == 3
+
+    _drain_worker(recognition_target["worker"])
+    ready = _suggest(recognition_target["image_id"]).json()
+
+    assert ready["references_waiting"] == 0
+    assert [item["sku_id"] for item in ready["suggestions"]] == [
+        str(recognition_target["second_sku_id"]),
+        str(recognition_target["first_sku_id"]),
+    ]
+    assert ready["suggestions"][0]["score"] == pytest.approx(1)
+    assert image_model.crops[-1] == (10, 12, 30, 40)
+
+
+def test_a_reference_without_an_embedding_does_not_hold_back_the_others(
+    database_engine: Engine,
+    recognition_target: dict[str, Any],
+    image_model: ImageModel,
+) -> None:
+    _queue_and_embed_current_gallery(recognition_target)
+    with database_engine.begin() as connection:
+        _insert_reference(connection, uuid4(), recognition_target["second_sku_id"])
+
+    body = _suggest(recognition_target["image_id"]).json()
+
+    assert body["references_waiting"] == 1
+    assert body["suggestions"][0]["sku_id"] == str(recognition_target["first_sku_id"])
+
+
+def test_suggestions_are_off_without_an_image_model(
+    database_engine: Engine,
+    recognition_target: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv(EMBEDDER_RUNTIME_URL_ENV, raising=False)
+
+    response = _suggest(recognition_target["image_id"])
+
+    assert response.status_code == 200
+    assert response.json() == {"state": "off", "suggestions": [], "references_waiting": 0}
+    with database_engine.connect() as connection:
+        assert connection.execute(select(func.count()).select_from(jobs)).scalar_one() == 0
+
+
+def test_an_image_model_that_does_not_answer_is_reported(
+    recognition_target: dict[str, Any],
+    image_model: ImageModel,
+) -> None:
+    image_model.failure = AdapterExecutionError(
+        "model_runtime_unavailable", "model runtime is unreachable", retryable=True
+    )
+
+    response = _suggest(recognition_target["image_id"])
+
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "image_model_unavailable"
+
+
+def test_another_model_is_never_compared_with_the_references(
+    recognition_target: dict[str, Any],
+    image_model: ImageModel,
+) -> None:
+    image_model.provenance = T005_RECOGNITION_PROFILE.model_provenance.model_copy(
+        update={"model_version": "another-model"}
+    )
+
+    response = _suggest(recognition_target["image_id"])
+
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "image_model_unavailable"
+
+
+def test_suggestions_refuse_an_unknown_photo_and_a_box_outside_it(
+    recognition_target: dict[str, Any],
+    image_model: ImageModel,
+) -> None:
+    unknown = _suggest(uuid4())
+    outside = _suggest(recognition_target["image_id"], width=91)
+
+    assert (unknown.status_code, unknown.json()["detail"]["code"]) == (404, "image_not_found")
+    assert (outside.status_code, outside.json()["detail"]["code"]) == (
+        422,
+        "box_outside_image",
+    )
+    assert image_model.crops == []
+
+
+class ImageModel:
+    """Stands in for the image model service."""
+
+    def __init__(self) -> None:
+        self.vector = _unit_vector(0)
+        self.provenance = T005_RECOGNITION_PROFILE.model_provenance
+        self.failure: AdapterExecutionError | None = None
+        self.crops: list[tuple[float, float, float, float]] = []
+
+    def execute(self, request: ModelRequest, image_path: Path | None) -> Mapping[str, Any]:
+        assert isinstance(request, EmbedRequest)
+        self.crops.append(
+            (request.crop.x, request.crop.y, request.crop.width, request.crop.height)
+        )
+        if self.failure is not None:
+            raise self.failure
+        return ClipImageEmbedderAdapter(
+            lambda _path, _request: self.vector, self.provenance
+        ).execute(request, image_path)
+
+
+@pytest.fixture
+def image_model(
+    database_engine: Engine,
+    recognition_target: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> ImageModel:
+    model = ImageModel()
+    monkeypatch.setenv(EMBEDDER_RUNTIME_URL_ENV, "http://embedder:8094")
+    monkeypatch.setattr(
+        "shelfsight_api.sku_suggestion_service.HttpModelAdapter", lambda *_, **__: model
+    )
+    monkeypatch.setattr("shelfsight_api.recognition_api.get_media_root", lambda: tmp_path)
+    (tmp_path / "canonical").mkdir()
+    (tmp_path / "canonical" / f"{recognition_target['image_id']}.png").write_bytes(b"photo")
+    return model
+
+
+def _suggest(image_id: UUID, width: float = 30) -> Any:
+    return client.post(
+        f"/api/images/{image_id}/sku-suggestions",
+        json={"x": 10, "y": 12, "width": width, "height": 40},
+    )
 
 
 class RecognitionPredictor:

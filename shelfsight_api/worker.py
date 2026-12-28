@@ -33,11 +33,20 @@ logger = logging.getLogger(__name__)
 
 
 class JobExecutionError(RuntimeError):
-    def __init__(self, code: str, summary: str, *, retryable: bool) -> None:
+    def __init__(
+        self,
+        code: str,
+        summary: str,
+        *,
+        retryable: bool,
+        retry_delay_seconds: int | None = None,
+    ) -> None:
         super().__init__(summary)
         self.code = code
         self.summary = summary
         self.retryable = retryable
+        # None waits a second or two, the usual delay between attempts.
+        self.retry_delay_seconds = retry_delay_seconds
 
 
 class JobReporter:
@@ -243,6 +252,7 @@ class JobWorker:
                     error.code,
                     error.summary,
                     retryable=error.retryable,
+                    retry_delay_seconds=error.retry_delay_seconds,
                 )
         except JobClaimLostError:
             logger.warning("Job %s was taken over before its failure was saved", claim.id)

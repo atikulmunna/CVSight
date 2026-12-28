@@ -104,6 +104,24 @@ focuses catalog search, `S` repeats the previous assignment, and `U` assigns Unk
 Other. Assignment advances to the next verified product box and uses the same local
 draft, retry, and conflict behavior as box verification.
 
+Where the optional [image model](models.md#image-model) runs, the SKU picker in both
+workspaces starts with up to five **Suggested** SKUs, the ones whose reference photos look
+most like the box, and the catalog follows. In Assign SKUs they take the first number
+keys. A suggestion is never assigned by itself, and there is always a closest SKU, even
+for a product that is not in the catalog: T005 found the right SKU among the first five
+for 76.5 percent of the crops. The list stays empty for the moment the model needs, so no
+key press lands on an entry that is about to move, while a search shows its matches right
+away. If the model does not answer, the picker shows the plain catalog and tries again a
+minute later.
+
+Only SKUs with reference photos can be suggested. A new reference photo is embedded in
+the background, and photos from before the model was turned on are queued the first time
+someone opens the picker. Until they are done, the picker says how many are missing and
+compares the others. If the number stays, an owner can retry the failed jobs on the Jobs
+page. `POST /api/images/{image_id}/sku-suggestions` takes a box in photo
+pixels (`x`, `y`, `width`, `height`), saves nothing, and answers with the `suggestions`
+and the number of `references_waiting`, or with the state `off` without a model.
+
 Canvas timings are measured against the production build, because the development
 server serves unminified modules and React double-renders every component under
 `StrictMode`. Stage the retained local 354-box fixture and start the preview server

@@ -127,9 +127,6 @@ export function AnnotationWorkspace({
   const outlinesProducts = fixture.projectType === "instance_segmentation";
   const autosave = useAnnotationAutosave(fixture);
   const [skuPickerOpen, setSkuPickerOpen] = useState(mode === "assign");
-  const assignmentCatalog = useSkuAssignmentCatalog(
-    mode === "assign" || skuPickerOpen,
-  );
   const [lastAssignedSku, setLastAssignedSku] = useState<Sku | null>(null);
   const activeAnnotations = useMemo(
     () =>
@@ -325,6 +322,12 @@ export function AnnotationWorkspace({
     skuPickerOpen &&
     selectedBox?.classType === "product" &&
     selectedBox.lifecycleState !== "rejected";
+  const assignmentCatalog = useSkuAssignmentCatalog({
+    enabled: mode === "assign" || skuPickerOpen,
+    picking: showSkuPicker,
+    box: selectedBox,
+    images: fixture.images,
+  });
 
   useEffect(() => {
     onAnnotationsChange?.(autosave.annotations);
@@ -403,17 +406,16 @@ export function AnnotationWorkspace({
     setSkuPickerOpen(annotation?.classType === "product");
   }
 
+  // In Assign SKUs the number keys pick from the list, so the search waits for its key.
   useEffect(() => {
-    if (showSkuPicker) {
+    if (mode === "verify" && showSkuPicker) {
       assignmentCatalog.searchInputRef.current?.focus();
     }
-  }, [assignmentCatalog.searchInputRef, showSkuPicker]);
+  }, [assignmentCatalog.searchInputRef, mode, showSkuPicker]);
 
-  // Verification opens on its first box, so shortcuts work before any click.
+  // Both workspaces open on their first box, so shortcuts work before any click.
   useEffect(() => {
-    if (mode === "verify") {
-      viewportRef.current?.focus({ preventScroll: true });
-    }
+    viewportRef.current?.focus({ preventScroll: true });
   }, [mode]);
 
   // Locking takes the focus out of the canvas, and the shortcuts with it.
@@ -634,6 +636,7 @@ export function AnnotationWorkspace({
         closeSkuPicker();
       }
     } else if (mode === "assign") {
+      viewportRef.current?.focus();
       const next = orderedAnnotations[currentIndex + 1];
       if (next) {
         setSelectedId(next.id);
@@ -933,6 +936,8 @@ export function AnnotationWorkspace({
                 box={selectedBox}
                 targetCount={selectedBoxes.filter((box) => box.classType === "product").length}
                 candidates={assignmentCatalog.candidates}
+                suggestedCount={assignmentCatalog.suggestedCount}
+                suggestions={assignmentCatalog.suggestions}
                 query={assignmentCatalog.query}
                 recentSkus={assignmentCatalog.recentSkus}
                 unknownSku={assignmentCatalog.unknownSku}
@@ -1138,7 +1143,7 @@ function skuPickerPosition(
   viewport: { width: number; height: number },
 ) {
   const width = 340;
-  const estimatedHeight = 520;
+  const comfortableHeight = 600;
   const gap = 12;
   const padding = 12;
   const boxLeft = transform.x + box.x * transform.scale;
@@ -1149,12 +1154,15 @@ function skuPickerPosition(
     preferredLeft + width <= viewport.width - padding
       ? preferredLeft
       : boxLeft - width - gap;
+  const top = Math.max(
+    padding,
+    Math.min(boxTop, viewport.height - comfortableHeight - padding),
+  );
   return {
     left: Math.max(padding, Math.min(left, viewport.width - width - padding)),
-    top: Math.max(
-      padding,
-      Math.min(boxTop, viewport.height - estimatedHeight - padding),
-    ),
+    top,
+    // The list inside shrinks, so the buttons below it stay in view.
+    maxHeight: viewport.height - top - padding,
   };
 }
 

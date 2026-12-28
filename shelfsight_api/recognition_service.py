@@ -6,7 +6,17 @@ from typing import Any, Literal
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from pydantic import ValidationError
-from sqlalchemy import Connection, and_, distinct, func, select
+from sqlalchemy import (
+    ARRAY,
+    Connection,
+    String,
+    and_,
+    any_,
+    distinct,
+    func,
+    literal,
+    select,
+)
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 
 from shelfsight_api.annotation_service import InvalidAnnotationStateError
@@ -32,6 +42,7 @@ from shelfsight_api.models import (
     annotation_revisions,
     embeddings,
     images,
+    jobs,
     sku_reference_images,
     skus,
 )
@@ -150,6 +161,55 @@ def enqueue_gallery_recognition_embeddings(
     return outcomes
 
 
+def queue_missing_gallery_embeddings(
+    connection: Connection,
+    *,
+    profile: RecognitionProfile = T005_RECOGNITION_PROFILE,
+) -> int:
+    """Queue the references that nothing has queued yet, and count those not embedded.
+
+    A reference can be older than the image model, so this looks at the whole gallery. A
+    large one is queued over several calls.
+    """
+    embedded = select(embeddings.c.reference_image_id).where(
+        embeddings.c.reference_image_id == sku_reference_images.c.id,
+        embeddings.c.subject_type == "sku_reference",
+        embeddings.c.purpose == "recognition",
+        *_profile_conditions(profile),
+    )
+    # In one order everywhere, so two requests that queue the same rows cannot deadlock.
+    missing = connection.execute(
+        select(sku_reference_images.c.id)
+        .join(skus, skus.c.id == sku_reference_images.c.sku_id)
+        .where(
+            skus.c.status == "active",
+            skus.c.is_unknown.is_(False),
+            ~embedded.exists(),
+        )
+        .order_by(sku_reference_images.c.id)
+    ).scalars().all()
+    if not missing:
+        return 0
+    keys = [_reference_idempotency_key(reference_id, profile) for reference_id in missing]
+    queued = set(
+        connection.execute(
+            select(jobs.c.idempotency_key).where(
+                jobs.c.job_type == "embed",
+                jobs.c.idempotency_key == any_(literal(keys, ARRAY(String))),
+            )
+        ).scalars()
+    )
+    waiting = [
+        reference_id
+        for reference_id, key in zip(missing, keys, strict=True)
+        if key not in queued
+    ]
+    enqueue_gallery_recognition_embeddings(
+        connection, waiting[:MAX_GALLERY_EMBEDDING_BATCH], profile=profile
+    )
+    return len(missing)
+
+
 def get_annotation_sku_candidates(
     connection: Connection,
     annotation_id: UUID,
@@ -188,7 +248,7 @@ def get_annotation_sku_candidates(
         )
 
     _require_current_gallery(connection, profile)
-    candidates = _rank_gallery(
+    candidates = rank_gallery(
         connection,
         list(query_embedding["embedding"]),
         top_k,
@@ -506,7 +566,7 @@ def _require_current_gallery(
         )
 
 
-def _rank_gallery(
+def rank_gallery(
     connection: Connection,
     query_vector: list[float],
     top_k: int,

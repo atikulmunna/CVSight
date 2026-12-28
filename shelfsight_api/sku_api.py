@@ -11,7 +11,11 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from shelfsight_api.api_errors import api_error
 from shelfsight_api.auth import OwnerActor
-from shelfsight_api.config import ConfigurationError, get_media_root
+from shelfsight_api.config import (
+    ConfigurationError,
+    get_embedder_runtime_url,
+    get_media_root,
+)
 from shelfsight_api.database import get_engine
 from shelfsight_api.media import (
     MediaValidationError,
@@ -19,6 +23,7 @@ from shelfsight_api.media import (
     read_limited,
     resolve_media_path,
 )
+from shelfsight_api.recognition_service import queue_missing_gallery_embeddings
 from shelfsight_api.sku_reference_service import (
     DuplicateSkuReferenceError,
     SkuReferenceNotFoundError,
@@ -232,6 +237,9 @@ def upload_sku_reference_image(
             sku_id,
             prepared,
         )
+        if get_embedder_runtime_url() is not None:
+            with engine.begin() as connection:
+                queue_missing_gallery_embeddings(connection)
         return reference_response(get_sku_reference(engine, ingested.id))
     except Exception as error:
         _raise_sku_error(error)
