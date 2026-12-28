@@ -55,6 +55,10 @@ jobs:
           uv sync --frozen --all-groups
           npm --prefix frontend ci
 
+      # Its environment also holds the app, and no test installs the two together.
+      - name: Check that FiftyOne still fits next to the app
+        run: uv pip compile --quiet --python-version 3.12 pyproject.toml projection-requirements.txt > /dev/null
+
       - name: Create the test database and managed roots
         run: |
           PGPASSWORD=shelfsight-ci createdb -h 127.0.0.1 -U shelfsight shelfsight_test
