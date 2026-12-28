@@ -98,11 +98,11 @@ does not ask, but the draft stays on the device and is saved when the photo is o
 again.
 
 The Assign SKUs workspace shows only accepted product boxes. It combines the selected
-crop with catalog search, recent SKUs, candidate reference images, and an explicit
-Unknown / Other action. Number keys `1` through `9` assign visible candidates, `/`
-focuses catalog search, `S` repeats the previous assignment, and `U` assigns Unknown /
-Other. Assignment advances to the next verified product box and uses the same local
-draft, retry, and conflict behavior as box verification.
+crop with catalog search, recent SKUs, and an explicit Unknown / Other action. Number
+keys `1` through `9` assign visible candidates, `/` focuses catalog search, `S` repeats
+the previous assignment, and `U` assigns Unknown / Other. Assignment advances to the next
+verified product box and uses the same local draft, retry, and conflict behavior as box
+verification.
 
 Where the optional [image model](models.md#image-model) runs, the SKU picker in both
 workspaces starts with up to five **Suggested** SKUs, the ones whose reference photos look

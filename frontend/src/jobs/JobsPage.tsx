@@ -255,7 +255,7 @@ function workerStatus(workers: number, waitingJobs: number): string {
   if (workers === 0) {
     return "No worker is running, so waiting jobs do not start.";
   }
-  const running = `${counted(workers, "worker")} ${workers === 1 ? "is" : "are"} running.`;
+  const running = `${counted(workers, "worker is", "workers are")} running.`;
   return waitingJobs === 0
     ? running
     : `${running} A job waits until a worker that can do its kind of work is free.`;
@@ -269,7 +269,7 @@ function focusWhenShown(notice: HTMLElement | null) {
 function retryNotice(count: number): string {
   return count === 0
     ? "Nothing was queued. The jobs are no longer failed, or their photo changed since."
-    : `${counted(count, "job")} ${count === 1 ? "is" : "are"} waiting to run again.`;
+    : `${counted(count, "job is", "jobs are")} waiting to run again.`;
 }
 
 function formatTime(value: string | null): string {

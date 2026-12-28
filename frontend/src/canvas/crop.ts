@@ -3,11 +3,11 @@ import type { CSSProperties } from "react";
 import type { AnnotationBox, FixtureImage } from "./model";
 
 // A box shown on its own by drawing the whole photo, scaled, as a background centred on
-// the box. The browser decodes the photo once however many crops show it.
+// the box, whatever the size of the element. The browser decodes the photo once however
+// many crops show it.
 export function cropStyle(
   box: AnnotationBox,
   image: FixtureImage,
-  frame: { width: number; height: number },
   scale: number,
 ): CSSProperties {
   const centerX = box.x - image.x + box.width / 2;
@@ -15,8 +15,9 @@ export function cropStyle(
   return {
     backgroundImage: `url("${image.url}")`,
     backgroundSize: `${image.width * scale}px ${image.height * scale}px`,
-    backgroundPosition: `${-centerX * scale + frame.width / 2}px ${
-      -centerY * scale + frame.height / 2
-    }px`,
+    // 50% centres the photo itself, and the rest moves the box to that place.
+    backgroundPosition:
+      `calc(50% + ${(image.width / 2 - centerX) * scale}px) ` +
+      `calc(50% + ${(image.height / 2 - centerY) * scale}px)`,
   };
 }

@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 
 import type { AuthSession } from "../auth/api";
+import { counted } from "../counted";
 import { Link } from "../Link";
 import type { ProjectSummary } from "./api";
 import { PROJECTS_PATH, type ProjectPage } from "./paths";
@@ -52,7 +53,7 @@ export function ShelfRail({ total, finished }: ShelfRailProps) {
   const label =
     total === 0
       ? "No shelf images yet"
-      : `${finished} of ${total} ${total === 1 ? "image" : "images"} finished`;
+      : `${finished} of ${counted(total, "image")} finished`;
   return (
     <div className="shelf-rail" role="img" aria-label={label}>
       <span className="shelf-rail-slots" aria-hidden="true">

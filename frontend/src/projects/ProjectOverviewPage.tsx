@@ -391,8 +391,8 @@ function qaProgressDetail(progress: ProjectProgress): string {
   if (progress.images.total === 0) {
     return "Add images before starting QA.";
   }
-  const flagLabel = progress.qa.flaggedAnnotations === 1 ? "annotation" : "annotations";
-  return `${progress.images.finished} finished · ${progress.qa.flaggedAnnotations} flagged ${flagLabel}`;
+  const flagged = counted(progress.qa.flaggedAnnotations, "flagged annotation");
+  return `${progress.images.finished} finished · ${flagged}`;
 }
 
 function annotationActionState(
@@ -469,8 +469,7 @@ function reviewActionDetail(
   }
   const imagesLeft = progress.images.total - progress.images.finished;
   if (progress.qa.flaggedAnnotations > 0) {
-    const label = progress.qa.flaggedAnnotations === 1 ? "annotation" : "annotations";
-    return `Resolve ${progress.qa.flaggedAnnotations} flagged ${label} before release.`;
+    return `Resolve ${counted(progress.qa.flaggedAnnotations, "flagged annotation")} before release.`;
   }
   return imagesLeft > 0
     ? `Complete image review for ${counted(imagesLeft, "remaining image")}.`

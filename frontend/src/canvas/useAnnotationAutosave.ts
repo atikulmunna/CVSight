@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { counted } from "../counted";
 import {
   AnnotationSaveError,
   fetchAnnotation,
@@ -138,7 +139,7 @@ export function useAnnotationAutosave(fixture: CanvasFixture) {
       } else if (refusedCount > 0) {
         setStatus("refused");
         setMessage(
-          `${refusedCount} ${refusedCount === 1 ? "change was" : "changes were"} refused. ` +
+          `${counted(refusedCount, "change was", "changes were")} refused. ` +
             "Everything else is saved.",
         );
       } else {

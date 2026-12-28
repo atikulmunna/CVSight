@@ -2,6 +2,11 @@ import type { AnnotationBox, AnnotationClass, CanvasFixture } from "./model";
 import { skuLabel } from "./model";
 import { cropStyle } from "./crop";
 
+// The room for the box in the preview: the narrowest side panel, with a little of the
+// shelf around the box.
+const PREVIEW = { width: 210, height: 134 };
+const MAX_PREVIEW_SCALE = 5;
+
 export function SelectionDetails({
   fixture,
   box,
@@ -25,18 +30,17 @@ export function SelectionDetails({
   showVerificationActions: boolean;
   lockGapClass: boolean;
 }) {
-  const backgroundScale = Math.max(2, Math.min(5, 150 / Math.max(box.width, 30)));
+  const previewScale = Math.min(
+    MAX_PREVIEW_SCALE,
+    PREVIEW.width / box.width,
+    PREVIEW.height / box.height,
+  );
   return (
     <div className="selection-details">
       <div
         className="selected-crop"
         aria-label="Selected product crop"
-        style={cropStyle(
-          box,
-          fixture.images[box.imageIndex]!,
-          { width: 280, height: 160 },
-          backgroundScale,
-        )}
+        style={cropStyle(box, fixture.images[box.imageIndex]!, previewScale)}
       />
       {showVerificationActions && (
         <div className="verification-actions" aria-label="Box verification actions">

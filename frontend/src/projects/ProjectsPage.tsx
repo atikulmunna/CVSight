@@ -8,6 +8,7 @@ import {
 } from "react";
 
 import type { AuthSession } from "../auth/api";
+import { counted } from "../counted";
 import { Link } from "../Link";
 import { navigate } from "../navigation";
 import { usePageTitle } from "../usePageTitle";
@@ -312,7 +313,7 @@ function CreateProjectForm() {
             {readingCatalog && <small>Validating catalog...</small>}
             {!readingCatalog && catalog.length > 0 && (
               <div className="catalog-import-ready">
-                <span>{catalog.length} {catalog.length === 1 ? "SKU" : "SKUs"} ready to import</span>
+                <span>{counted(catalog.length, "SKU")} ready to import</span>
                 <button type="button" onClick={clearCatalog}>Remove</button>
               </div>
             )}

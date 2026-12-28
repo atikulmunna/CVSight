@@ -1,3 +1,4 @@
+import { counted } from "../counted";
 import { Link } from "../Link";
 import { PROJECT_TYPE_LABELS, type ProjectSummary } from "./api";
 import { projectPath } from "./paths";
@@ -21,7 +22,7 @@ export function ProjectList({
 }: ProjectListProps) {
   return (
     <table className="project-list">
-      <caption>{totalProjects} {totalProjects === 1 ? "project" : "projects"}</caption>
+      <caption>{counted(totalProjects, "project")}</caption>
       <thead>
         <tr>
           <th scope="col"><span className="sr-only">Photos</span></th>

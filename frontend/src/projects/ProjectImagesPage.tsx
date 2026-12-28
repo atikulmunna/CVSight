@@ -8,6 +8,7 @@ import {
 } from "react";
 
 import type { AuthSession } from "../auth/api";
+import { counted } from "../counted";
 import { Link } from "../Link";
 import { usePageTitle } from "../usePageTitle";
 import { isMissingProject, loadProject, type ProjectSummary } from "./api";
@@ -279,7 +280,7 @@ export function ProjectImagesPage({
               </button>
             ))}
           </div>
-          <span>{total} {total === 1 ? "image" : "images"}</span>
+          <span>{counted(total, "image")}</span>
         </section>
 
         {imageStatus === "loading" ? (
@@ -580,7 +581,7 @@ function PrelabelNotice({
   if (queued + alreadyQueued + failedEarlier + rejected === 0) {
     return <p className="prelabel-notice">No unlabeled photos to pre-label.</p>;
   }
-  const parts = [`Queued ${queued} ${queued === 1 ? "photo" : "photos"} for pre-labeling.`];
+  const parts = [`Queued ${counted(queued, "photo")} for pre-labeling.`];
   if (alreadyQueued > 0) {
     parts.push(`${alreadyQueued} were already queued.`);
   }
