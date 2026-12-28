@@ -949,7 +949,6 @@ export function AnnotationWorkspace({
                 lastAssignedSku={lastAssignedSku}
                 source={assignmentCatalog.source}
                 searchInputRef={assignmentCatalog.searchInputRef}
-                variant="popover"
                 onQueryChange={assignmentCatalog.setQuery}
                 onAssign={assignSelectedSku}
                 onClose={() => {
