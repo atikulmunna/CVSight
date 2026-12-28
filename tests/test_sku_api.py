@@ -10,14 +10,17 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 from sqlalchemy import Engine, delete, insert, select
+from sqlalchemy.exc import OperationalError
 
 from shelfsight_api.app import app
+from shelfsight_api.config import EMBEDDER_RUNTIME_URL_ENV
 from shelfsight_api.data_model import create_annotation
 from shelfsight_api.models import (
     annotation_records,
     annotation_revisions,
     datasets,
     images,
+    jobs,
     skus,
 )
 
@@ -265,6 +268,51 @@ def test_reference_images_use_the_managed_image_validation_pipeline(
     assert invalid.json()["detail"]["code"] == "corrupt_image"
     assert disguised_gif.status_code == 422
     assert disguised_gif.json()["detail"]["code"] == "unsupported_image"
+
+
+@pytest.mark.parametrize(("runtime_url", "queued"), [("http://embedder:8094", 1), ("", 0)])
+def test_a_new_reference_is_embedded_only_where_an_image_model_runs(
+    catalog_target: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    runtime_url: str,
+    queued: int,
+) -> None:
+    monkeypatch.setenv(EMBEDDER_RUNTIME_URL_ENV, runtime_url)
+
+    uploaded = client.post(
+        f"/api/skus/{create_sku()['id']}/reference-images",
+        headers=ACTOR_HEADERS,
+        files={"file": ("reference.png", png_bytes(), "image/png")},
+    )
+
+    assert uploaded.status_code == 201
+    with catalog_target.begin() as connection:
+        targets = connection.execute(select(jobs.c.payload["target"])).scalars().all()
+        connection.execute(delete(jobs))
+    assert targets == [
+        {"type": "sku_reference", "reference_image_id": uploaded.json()["id"]}
+    ] * queued
+
+
+def test_an_upload_succeeds_even_if_its_embedding_cannot_be_queued(
+    catalog_target: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    del catalog_target
+
+    def unavailable(_connection: object) -> int:
+        raise OperationalError("select", {}, Exception("database went away"))
+
+    monkeypatch.setenv(EMBEDDER_RUNTIME_URL_ENV, "http://embedder:8094")
+    monkeypatch.setattr("shelfsight_api.sku_api.queue_missing_gallery_embeddings", unavailable)
+
+    uploaded = client.post(
+        f"/api/skus/{create_sku()['id']}/reference-images",
+        headers=ACTOR_HEADERS,
+        files={"file": ("reference.png", png_bytes(), "image/png")},
+    )
+
+    assert uploaded.status_code == 201
 
 
 def test_catalog_handles_two_thousand_skus_and_variant_terms(

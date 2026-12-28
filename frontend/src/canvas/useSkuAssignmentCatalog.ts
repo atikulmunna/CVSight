@@ -3,17 +3,36 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { loadCatalog } from "../catalog/api";
 import { DEMO_SKUS } from "../catalog/demoCatalog";
 import { searchSkus, type Sku } from "../catalog/model";
+import { isUuid } from "./liveFixture";
+import type { AnnotationBox, FixtureImage } from "./model";
+import { useSkuSuggestions, type SuggestionTarget } from "./useSkuSuggestions";
 
 const RECENTS_KEY = "shelfsight:sku-recents";
 const MAX_RECENTS = 12;
+// The number keys reach nine.
+const MAX_CANDIDATES = 9;
 
-export function useSkuAssignmentCatalog(enabled: boolean) {
+type SkuAssignmentCatalogOptions = {
+  enabled: boolean;
+  // Whether the picker is open on the box.
+  picking: boolean;
+  box: AnnotationBox | null;
+  images: FixtureImage[];
+};
+
+// fixture: the demo catalog, for the demo photo. failed: a real photo without its catalog.
+export type CatalogSource = "loading" | "live" | "fixture" | "failed";
+
+export function useSkuAssignmentCatalog({
+  enabled,
+  picking,
+  box,
+  images,
+}: SkuAssignmentCatalogOptions) {
   const [skus, setSkus] = useState<Sku[]>(DEMO_SKUS);
   const [query, setQuery] = useState("");
   const [recents, setRecents] = useState(() => storedIds());
-  const [source, setSource] = useState<"loading" | "live" | "fixture">(
-    enabled ? "loading" : "fixture",
-  );
+  const [source, setSource] = useState<"loading" | "live" | "fixture">("loading");
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -38,18 +57,35 @@ export function useSkuAssignmentCatalog(enabled: boolean) {
     return () => controller.abort();
   }, [enabled]);
 
+  const isServerPhoto = isUuid(box?.imageId ?? "");
+  // A demo SKU means nothing on a real photo, so until the catalog is here there is
+  // nothing to pick.
+  const hasCatalog = source === "live" || !isServerPhoto;
   const activeSkus = useMemo(
-    () => skus.filter((sku) => sku.status === "active"),
-    [skus],
+    () => (hasCatalog ? skus.filter((sku) => sku.status === "active") : []),
+    [hasCatalog, skus],
   );
-  const candidates = useMemo(
-    () =>
-      searchSkus(
-        activeSkus.filter((sku) => !sku.isUnknown),
-        query,
-      ).slice(0, 9),
+  const matches = useMemo(
+    () => searchSkus(activeSkus.filter((sku) => !sku.isUnknown), query),
     [activeSkus, query],
   );
+  const suggestions = useSkuSuggestions(
+    picking && source === "live" ? suggestionTarget(box, images) : null,
+  );
+  // A search is the reviewer's own choice, so suggestions only fill the unsearched list.
+  const suggestedIds =
+    query === "" && suggestions.status === "ready" ? suggestions.skuIds : [];
+  const suggested = suggestedIds
+    .map((id) => matches.find((sku) => sku.id === id))
+    .filter((sku) => sku !== undefined);
+  // Nothing can be picked from a list that is about to move.
+  const candidates =
+    query === "" && suggestions.status === "waiting"
+      ? []
+      : [...suggested, ...matches.filter((sku) => !suggested.includes(sku))].slice(
+          0,
+          MAX_CANDIDATES,
+        );
   const recentSkus = useMemo(() => {
     const byId = new Map(activeSkus.map((sku) => [sku.id, sku]));
     return recents
@@ -75,13 +111,35 @@ export function useSkuAssignmentCatalog(enabled: boolean) {
 
   return {
     candidates,
+    // How many of the candidates, from the first, are suggestions.
+    suggestedCount: suggested.length,
+    suggestions,
     query,
     setQuery,
     recentSkus,
     unknownSku: activeSkus.find((sku) => sku.isUnknown) ?? null,
-    source,
+    source: source === "fixture" && isServerPhoto ? ("failed" as const) : source,
     searchInputRef,
     remember,
+  };
+}
+
+// The box in its photo's own pixels, or null when there is none on a server photo.
+function suggestionTarget(
+  box: AnnotationBox | null,
+  images: FixtureImage[],
+): SuggestionTarget | null {
+  const image = box && images[box.imageIndex];
+  if (!image || !box.imageId || !isUuid(box.imageId)) {
+    return null;
+  }
+  return {
+    boxId: box.id,
+    imageId: box.imageId,
+    x: box.x - image.x,
+    y: box.y - image.y,
+    width: box.width,
+    height: box.height,
   };
 }
 

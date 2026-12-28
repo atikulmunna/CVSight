@@ -1835,6 +1835,96 @@ describe("AnnotationWorkspace", () => {
     expect(screen.getByText("Recovered local work")).toBeInTheDocument();
   });
 
+  it("offers suggested SKUs above the catalog, on the first number keys", async () => {
+    vi.stubGlobal("fetch", (input: RequestInfo | URL) =>
+      Promise.resolve(
+        String(input).startsWith("/api/skus")
+          ? response(200, {
+              skus: [catalogSku("sku-a", "Apple Juice", false), catalogSku("sku-c", "Cola", false)],
+            })
+          : response(200, {
+              state: "ready",
+              suggestions: [{ sku_id: "sku-c", score: 0.9 }],
+              references_waiting: 2,
+            }),
+      ),
+    );
+    const { container } = render(
+      <AnnotationWorkspace
+        mode="assign"
+        fixture={{
+          ...DEMO_FIXTURE,
+          name: "Suggested SKU fixture",
+          annotations: [
+            { ...DEMO_FIXTURE.annotations[1]!, imageId: "00000000-0000-4000-8000-000000000020" },
+            { ...DEMO_FIXTURE.annotations[2]!, imageId: "00000000-0000-4000-8000-000000000020" },
+          ],
+        }}
+      />,
+    );
+    const canvas = screen.getByLabelText("Shelf annotation canvas");
+    // The keys work as soon as the workspace opens.
+    expect(canvas).toHaveFocus();
+
+    const list = await screen.findByLabelText("SKU candidates");
+    await waitFor(() => expect(list).toHaveTextContent(/Suggested1Cola.*Catalog2Apple Juice/));
+    expect(
+      screen.getByText("2 reference photos are not ready to be compared yet."),
+    ).toBeInTheDocument();
+
+    // They still do after a click, although the clicked entry goes away for the next box.
+    const suggestion = screen.getByRole("button", { name: /^1Cola/ });
+    suggestion.focus();
+    fireEvent.click(suggestion);
+    expect(
+      container.querySelector('.box-row[data-annotation-id="B002"]'),
+    ).toHaveTextContent("Cola");
+    expect(canvas).toHaveFocus();
+    await screen.findByRole("button", { name: /^1Cola/ });
+    fireEvent.keyDown(canvas, { key: "2" });
+    expect(
+      container.querySelector('.box-row[data-annotation-id="B003"]'),
+    ).toHaveTextContent("Apple Juice");
+  });
+
+  it("starts the next box with a fresh list and one press per box", async () => {
+    vi.stubGlobal("fetch", (input: RequestInfo | URL) =>
+      Promise.resolve(
+        String(input).startsWith("/api/skus")
+          ? response(200, {
+              skus: [catalogSku("sku-a", "Apple Juice", false), catalogSku("sku-c", "Cola", false)],
+            })
+          : response(200, { state: "off", suggestions: [], references_waiting: 0 }),
+      ),
+    );
+    const { container } = render(
+      <AnnotationWorkspace
+        mode="assign"
+        fixture={{
+          ...DEMO_FIXTURE,
+          name: "Fresh list fixture",
+          annotations: DEMO_FIXTURE.annotations
+            .slice(1, 4)
+            .map((box) => ({ ...box, imageId: "00000000-0000-4000-8000-000000000020" })),
+        }}
+      />,
+    );
+    const row = (id: string) => container.querySelector(`.box-row[data-annotation-id="${id}"]`);
+    const canvas = screen.getByLabelText("Shelf annotation canvas");
+    const search = screen.getByLabelText("SKU assignment search");
+    fireEvent.change(search, { target: { value: "cola" } });
+    fireEvent.click(await screen.findByRole("button", { name: /^1Cola/ }));
+
+    // The search was for the box that is done, so the next one lists everything again.
+    expect(search).toHaveValue("");
+    await screen.findByRole("button", { name: /^1Apple Juice/ });
+    fireEvent.keyDown(canvas, { key: "1" });
+    fireEvent.keyDown(canvas, { key: "1", repeat: true });
+
+    expect(row("B003")).toHaveTextContent("Apple Juice");
+    expect(row("B004")).not.toHaveTextContent("Apple Juice");
+  });
+
   it("restores a locally acknowledged edit after remounting", () => {
     const fixture = {
       ...DEMO_FIXTURE,

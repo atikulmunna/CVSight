@@ -1,21 +1,24 @@
 from __future__ import annotations
 
+import logging
 from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Response, status
-from pydantic import BaseModel, Field, FiniteFloat, PositiveInt, field_validator
+from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, PositiveInt, field_validator
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from shelfsight_api.annotation_service import InvalidAnnotationStateError
 from shelfsight_api.api_errors import api_error
 from shelfsight_api.auth import OwnerUser
-from shelfsight_api.config import ConfigurationError
+from shelfsight_api.config import ConfigurationError, get_embedder_runtime_url, get_media_root
 from shelfsight_api.data_model import (
     AnnotationNotFoundError,
     StaleAnnotationRevisionError,
 )
 from shelfsight_api.database import get_engine
+from shelfsight_api.image_ingest import ImageNotFoundError
+from shelfsight_api.model_service import ModelServiceError
 from shelfsight_api.recognition_service import (
     MAX_GALLERY_EMBEDDING_BATCH,
     GalleryQueueOutcome,
@@ -26,7 +29,13 @@ from shelfsight_api.recognition_service import (
     enqueue_gallery_recognition_embeddings,
     get_annotation_sku_candidates,
 )
+from shelfsight_api.sku_suggestion_service import (
+    BoxOutsideImageError,
+    SuggestionBox,
+    suggest_skus,
+)
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api")
 
 
@@ -94,6 +103,22 @@ class SkuCandidatesResponse(BaseModel):
     index: RecognitionIndexResponse
     candidates: list[SkuCandidateResponse]
     unknown_decision: UnknownDecisionResponse
+
+
+class SkuSuggestionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    x: Annotated[FiniteFloat, Field(ge=0)]
+    y: Annotated[FiniteFloat, Field(ge=0)]
+    width: Annotated[FiniteFloat, Field(gt=0)]
+    height: Annotated[FiniteFloat, Field(gt=0)]
+
+
+class SkuSuggestionsResponse(BaseModel):
+    # off: this installation has no image model.
+    state: Literal["off", "ready"]
+    suggestions: list[SkuCandidateResponse]
+    references_waiting: int
 
 
 @router.post(
@@ -176,6 +201,46 @@ def sku_candidates(
     except Exception as error:
         _raise_recognition_error(error)
         raise
+
+
+@router.post("/images/{image_id}/sku-suggestions", response_model=SkuSuggestionsResponse)
+def sku_suggestions(image_id: UUID, request: SkuSuggestionRequest) -> SkuSuggestionsResponse:
+    """The SKUs that look most like a box on a photo, best first. Nothing is assigned; the
+    canvas offers them at the top of its SKU picker."""
+    runtime_url = get_embedder_runtime_url()
+    if runtime_url is None:
+        return SkuSuggestionsResponse(state="off", suggestions=[], references_waiting=0)
+    try:
+        found = suggest_skus(
+            get_engine(),
+            get_media_root(),
+            runtime_url,
+            image_id,
+            SuggestionBox(request.x, request.y, request.width, request.height),
+        )
+    except ImageNotFoundError as error:
+        raise api_error(
+            status.HTTP_404_NOT_FOUND, "image_not_found", "image does not exist"
+        ) from error
+    except BoxOutsideImageError as error:
+        raise api_error(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "box_outside_image", str(error)
+        ) from error
+    except ModelServiceError as error:
+        logger.warning("SKU suggestions failed: %s", error)
+        raise api_error(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "image_model_unavailable",
+            "the image model gave no usable answer",
+        ) from error
+    except Exception as error:
+        _raise_recognition_error(error)
+        raise
+    return SkuSuggestionsResponse(
+        state="ready",
+        suggestions=[SkuCandidateResponse.model_validate(item) for item in found.candidates],
+        references_waiting=found.references_waiting,
+    )
 
 
 def _outcome_value(outcome: GalleryQueueOutcome) -> dict[str, object]:

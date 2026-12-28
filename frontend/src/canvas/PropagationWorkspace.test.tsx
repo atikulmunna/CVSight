@@ -24,6 +24,24 @@ describe("PropagationWorkspace", () => {
     expect(document.querySelector('[data-annotation-id="deleted-local"]')).toBeNull();
   });
 
+  it("shows each crop in its own proportions", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(response(201, suggestionResponse())));
+    const { container } = render(
+      <PropagationWorkspace
+        fixture={FIXTURE}
+        annotations={FIXTURE.annotations}
+        onAnnotationsChange={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Find similar crops" }));
+
+    await screen.findByText("93%");
+    // The candidate is 20 wide and 30 high.
+    expect(container.querySelector(".propagation-crop > span")).toHaveStyle({
+      aspectRatio: "20 / 30",
+    });
+  });
+
   it("shows truthful counts and requires a crop click before confirmation", async () => {
     const fetcher = vi
       .fn()

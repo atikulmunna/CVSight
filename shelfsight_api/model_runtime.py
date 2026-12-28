@@ -7,7 +7,11 @@ from typing import Any
 
 from sqlalchemy import Connection
 
-from shelfsight_api.config import get_media_root
+from shelfsight_api.config import (
+    EMBEDDER_RUNTIME_URL_ENV,
+    get_embedder_runtime_url,
+    get_media_root,
+)
 from shelfsight_api.database import get_engine
 from shelfsight_api.job_service import JobClaim
 from shelfsight_api.model_adapters import (
@@ -40,7 +44,6 @@ SAM3_CHECKPOINT_ENV = "SHELFSIGHT_SAM3_CHECKPOINT"
 SAM3_VERSION_ENV = "SHELFSIGHT_SAM3_VERSION"
 CLIP_MODEL_ROOT_ENV = "SHELFSIGHT_CLIP_MODEL_ROOT"
 DETECTOR_RUNTIME_URL_ENV = "SHELFSIGHT_DETECTOR_RUNTIME_URL"
-EMBEDDER_RUNTIME_URL_ENV = "SHELFSIGHT_EMBEDDER_RUNTIME_URL"
 DETECTOR_ROLE = "known_sku_detector"
 
 
@@ -51,7 +54,7 @@ def configured_model_job_definitions() -> dict[str, JobDefinition]:
     refiner_checkpoint = os.environ.get(SAM3_CHECKPOINT_ENV, "").strip()
     clip_model_root = os.environ.get(CLIP_MODEL_ROOT_ENV, "").strip()
     detector_runtime_url = os.environ.get(DETECTOR_RUNTIME_URL_ENV, "").strip()
-    embedder_runtime_url = os.environ.get(EMBEDDER_RUNTIME_URL_ENV, "").strip()
+    embedder_runtime_url = get_embedder_runtime_url()
     if detector_runtime_url and detector_checkpoint:
         raise ValueError(
             f"set {DETECTOR_RUNTIME_URL_ENV} or {RFDETR_CHECKPOINT_ENV}, not both"
