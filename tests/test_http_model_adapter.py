@@ -21,6 +21,7 @@ from shelfsight_api.model_contract import DetectResponse, parse_model_request
 from shelfsight_api.model_runtime import (
     CLIP_MODEL_ROOT_ENV,
     DETECTOR_RUNTIME_URL_ENV,
+    EMBEDDER_RUNTIME_URL_ENV,
     RFDETR_CHECKPOINT_ENV,
     SAM3_CHECKPOINT_ENV,
     configured_model_job_definitions,
@@ -189,5 +190,26 @@ def test_worker_serves_detection_from_a_configured_runtime(
     assert set(configured_model_job_definitions()) == {"detect", "evaluate_detector"}
 
     monkeypatch.setenv(RFDETR_CHECKPOINT_ENV, "detector.pth")
+    with pytest.raises(ValueError, match="not both"):
+        configured_model_job_definitions()
+
+
+def test_worker_embeds_with_a_configured_runtime_next_to_a_detector(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    for name in (RFDETR_CHECKPOINT_ENV, SAM3_CHECKPOINT_ENV, CLIP_MODEL_ROOT_ENV):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv(DETECTOR_RUNTIME_URL_ENV, raising=False)
+    monkeypatch.setenv(EMBEDDER_RUNTIME_URL_ENV, "http://127.0.0.1:9")
+    monkeypatch.setattr("shelfsight_api.model_runtime.get_engine", lambda: None)
+    monkeypatch.setattr("shelfsight_api.model_runtime.get_media_root", lambda: tmp_path)
+
+    assert set(configured_model_job_definitions()) == {"embed", "evaluate_detector"}
+
+    monkeypatch.setenv(DETECTOR_RUNTIME_URL_ENV, "http://127.0.0.1:9")
+    assert set(configured_model_job_definitions()) == {"detect", "embed", "evaluate_detector"}
+
+    monkeypatch.setenv(CLIP_MODEL_ROOT_ENV, "clip")
     with pytest.raises(ValueError, match="not both"):
         configured_model_job_definitions()

@@ -37,6 +37,7 @@ __pycache__/
 .mypy_cache/
 .venv/
 .venv-fiftyone/
+.venv-embedder/
 .uv-cache/
 *.egg-info/
 
@@ -45,6 +46,7 @@ __pycache__/
 media-local/
 import-local/
 fiftyone-local/
+clip-local/
 
 # Frontend development artifacts
 frontend/node_modules/

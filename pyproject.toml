@@ -53,7 +53,7 @@ files = ["shelfsight_api", "benchmark_tool", "tests"]
 
 # Only the GPU runtimes install these, so they are absent where the checks run.
 [[tool.mypy.overrides]]
-module = ["cv2", "numpy", "sam3", "sam3.*", "torch"]
+module = ["cv2", "huggingface_hub", "numpy", "sam3", "sam3.*", "torch"]
 ignore_missing_imports = true
 
 [tool.setuptools.packages.find]

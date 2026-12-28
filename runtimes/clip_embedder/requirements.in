@@ -1,0 +1,9 @@
+# What the service needs. requirements.txt pins these and everything they bring along:
+#   uv pip compile --universal --python-version 3.12 --torch-backend cpu --no-annotate \
+#     runtimes/clip_embedder/requirements.in -o runtimes/clip_embedder/requirements.txt
+fastapi>=0.116,<1
+pillow==13.0.0
+python-multipart==0.0.33
+torch==2.16.0
+transformers==5.27.1
+uvicorn>=0.35,<1

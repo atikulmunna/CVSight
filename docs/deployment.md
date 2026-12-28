@@ -97,12 +97,14 @@ docker compose up -d --build
 docker compose ps
 ```
 
-To upgrade, pull the new source and run `docker compose up -d --build` again. The
-migration service applies any new migrations before the API and worker start. Setting
+To upgrade, pull the new source and run `docker compose up -d --build` again, or the three
+commands in [Image model](models.md#image-model) if you use that. The migration service
+applies any new migrations before the API and worker start. Setting
 `CVSIGHT_SITE_ADDRESS=localhost` gives a local trial with a certificate from Caddy's
 own authority, which browsers show as untrusted. To pre-label with a detector runtime,
 set `SHELFSIGHT_DETECTOR_RUNTIME_URL` in `.env` to an address the worker container can
-reach.
+reach. Propagate needs an optional image model that runs on the same host without a GPU;
+see [Image model](models.md#image-model).
 
 Back up with a verified recovery bundle, the same format `scripts/backup.ps1` writes:
 
