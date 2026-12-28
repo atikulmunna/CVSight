@@ -310,11 +310,10 @@ describe("ReviewWorkspace", () => {
     mocks.loadReviewQueue.mockResolvedValue(threeItemQueue());
     mocks.submitReviewDecision.mockRejectedValue(new ReviewApiError(status, code));
     render(<ReviewWorkspace datasetVersionId={VERSION_ID} />);
-    await waitFor(() => expect(queueItem(1)).toHaveClass("is-selected"));
 
-    await press("Y");
+    fireEvent.click(await screen.findByRole("button", { name: "Approve revision" }));
 
-    expect(screen.getByText(message)).toBeInTheDocument();
+    expect(await screen.findByText(message)).toBeInTheDocument();
     expect(queueItem(1)).toHaveClass("is-selected");
   });
 

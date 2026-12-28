@@ -5,6 +5,7 @@ import {
   confirmPropagationSuggestions,
   createPropagationSuggestions,
   PropagationApiError,
+  queuePropagationEmbeddings,
 } from "./propagationApi";
 
 const SEED: AnnotationBox = {
@@ -41,6 +42,27 @@ const CANDIDATE: AnnotationBox = {
 };
 
 describe("propagation API client", () => {
+  it("queues the crops of a dense photo in requests the server takes", async () => {
+    const boxes = Array.from({ length: 601 }, (_, index) => ({
+      ...SEED,
+      serverId: `server-${index}`,
+    }));
+    const posted: string[][] = [];
+    const fetcher = vi.fn().mockImplementation(async (_url: string, init: RequestInit) => {
+      const { annotation_ids: ids } = JSON.parse(init.body as string) as {
+        annotation_ids: string[];
+      };
+      posted.push(ids);
+      return response(202, { results: ids.map(() => ({ status: "queued" })) });
+    });
+
+    const summary = await queuePropagationEmbeddings(boxes, fetcher);
+
+    expect(posted.map((ids) => ids.length)).toEqual([250, 250, 101]);
+    expect(posted.flat()).toEqual(boxes.map((box) => box.serverId));
+    expect(summary).toEqual({ queued: 601, alreadyQueued: 0, failedEarlier: 0, rejected: 0 });
+  });
+
   it("creates an explicitly unselected suggestion set", async () => {
     const fetcher = vi.fn().mockResolvedValue(response(201, suggestionResponse()));
 

@@ -364,7 +364,8 @@ purpose and index namespace even when the exploratory T005 CLIP adapter supplies
 vectors. T005 measured only 50.00 percent top-one same-SKU crop retrieval and 13.33
 percent hard-pair confusion, so the grid never preselects a crop.
 
-Queue current accepted product crops for asynchronous propagation embeddings:
+Queue current accepted product crops for asynchronous propagation embeddings, at most 250
+in one request:
 
 ```text
 POST /api/propagation/embeddings
