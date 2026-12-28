@@ -1415,7 +1415,7 @@ requires-dist = [
     { name = "google-crc32c", specifier = ">=1.9.1,<2" },
     { name = "pgvector", specifier = ">=0.4,<1" },
     { name = "pillow", specifier = "==13.0.0" },
-    { name = "psycopg", extras = ["binary"], specifier = ">=3.3.6,<4" },
+    { name = "psycopg", extras = ["binary"], specifier = ">=3.3.11,<4" },
     { name = "python-multipart", specifier = "==0.0.37" },
     { name = "pyyaml", specifier = ">=6.0.5,<7" },
     { name = "sqlalchemy", specifier = ">=2.0.59,<3" },
