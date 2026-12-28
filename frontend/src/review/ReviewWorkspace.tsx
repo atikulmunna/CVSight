@@ -288,11 +288,12 @@ function readyForSignOff(queue: ReviewQueue | null): boolean {
 }
 
 function decisionErrorMessage(error: unknown): string {
-  if (
-    error instanceof ReviewApiError &&
-    (error.code === "stale_revision" || error.code === "review_item_not_found")
-  ) {
+  const code = error instanceof ReviewApiError ? error.code : null;
+  if (code === "stale_revision" || code === "review_item_not_found") {
     return "This box changed after the queue was loaded. Refresh the queue and decide again.";
+  }
+  if (code === "review_version_frozen") {
+    return "This version was signed off in the meantime. Refresh the queue.";
   }
   return "The decision could not be saved. Try again.";
 }

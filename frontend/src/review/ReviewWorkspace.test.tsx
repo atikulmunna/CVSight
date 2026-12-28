@@ -291,6 +291,7 @@ describe("ReviewWorkspace", () => {
   it.each([
     ["stale_revision", 409, /^This box changed/],
     ["review_item_not_found", 404, /^This box changed/],
+    ["review_version_frozen", 409, /^This version was signed off/],
     ["review_service_unavailable", 503, /^The decision could not be saved/],
   ])("says why a decision failed: %s", async (code, status, message) => {
     mocks.loadReviewQueue.mockResolvedValue(threeItemQueue());
