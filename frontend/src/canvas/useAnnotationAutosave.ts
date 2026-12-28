@@ -55,6 +55,8 @@ export type RefusedEdit = {
   reason: string;
 };
 
+const DRAFT_PREFIX = "shelfsight:annotation-draft:";
+
 const SAVE_DELAYS: Record<AutosaveMode, number | null> = {
   quick: 300,
   safe: 1_000,
@@ -112,7 +114,7 @@ export function useAnnotationAutosave(fixture: CanvasFixture, username?: string)
       // Refused edits stay in the draft, so a reload tries them once more.
       const unsent = refusedRef.current.flatMap((item) => unsavedEdits(item.box));
       try {
-        localStorage.setItem(
+        writeDraft(
           storageKey,
           JSON.stringify({
             version: 1,
@@ -388,7 +390,7 @@ export function useAnnotationAutosave(fixture: CanvasFixture, username?: string)
         const pending = pendingRef.current[0]!;
         let saved: AnnotationBox;
         try {
-          saved = await saveAnnotation(pending.box, pending.intent);
+          saved = await saveAnnotation(pending.box, pending.intent, fetch, username);
         } catch (error) {
           if (!isRefusal(error)) {
             throw error;
@@ -459,7 +461,7 @@ export function useAnnotationAutosave(fixture: CanvasFixture, username?: string)
       }
       showFailure(error);
     }
-  }, [handleRefusal, reconcileRepeatedCreate, remember, settle, showFailure, store]);
+  }, [handleRefusal, reconcileRepeatedCreate, remember, settle, showFailure, store, username]);
 
   // Saves every waiting edit, or waits for the save already running. Resolves to whether
   // the server now has every edit.
@@ -610,7 +612,29 @@ export function useAnnotationAutosave(fixture: CanvasFixture, username?: string)
 function workspaceStorageKey(fixture: CanvasFixture, username?: string): string {
   const imageIds = fixture.images.map((image) => image.id).join(",");
   const account = username === undefined ? "" : `${username}:`;
-  return `shelfsight:annotation-draft:${account}${imageIds}`;
+  return `${DRAFT_PREFIX}${account}${imageIds}`;
+}
+
+function writeDraft(key: string, draft: string): void {
+  try {
+    localStorage.setItem(key, draft);
+  } catch {
+    // Drafts stay after their edits are saved, so a full storage has some to spare.
+    removeSavedDrafts(key);
+    localStorage.setItem(key, draft);
+  }
+}
+
+function removeSavedDrafts(exceptKey: string): void {
+  for (const key of Object.keys(localStorage)) {
+    if (
+      key !== exceptKey &&
+      key.startsWith(DRAFT_PREFIX) &&
+      localDraft(key)?.endsWith('"pending":[]}')
+    ) {
+      localStorage.removeItem(key);
+    }
+  }
 }
 
 function localDraft(key: string): string | null {

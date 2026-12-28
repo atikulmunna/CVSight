@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from typing import Annotated
 
-from fastapi import Cookie, Depends, HTTPException, Request, status
+from fastapi import Cookie, Depends, Header, HTTPException, Request, status
 from sqlalchemy.exc import SQLAlchemyError
 
 from shelfsight_api.api_errors import api_error
@@ -12,11 +12,15 @@ from shelfsight_api.config import ConfigurationError, Role, get_auth_users
 from shelfsight_api.database import get_engine
 
 SESSION_COOKIE = "shelfsight_session"
+# The account a page was opened for. Edits waiting in an old tab must not be saved in the
+# name of whoever has signed in on that browser since.
+ACCOUNT_HEADER = "X-ShelfSight-Account"
 SESSION_TOKEN_PATTERN = re.compile(r"^[A-Za-z0-9_-]{43}$")
 
 
 def get_current_user(
     session_token: Annotated[str | None, Cookie(alias=SESSION_COOKIE)] = None,
+    account: Annotated[str | None, Header(alias=ACCOUNT_HEADER)] = None,
 ) -> AuthenticatedUser:
     if session_token is None or SESSION_TOKEN_PATTERN.fullmatch(session_token) is None:
         raise _authentication_required()
@@ -36,7 +40,7 @@ def get_current_user(
             "authentication_unavailable",
             "authentication service is unavailable",
         ) from error
-    if user is None:
+    if user is None or account not in (None, user.username):
         raise _authentication_required()
     return user
 

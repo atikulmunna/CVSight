@@ -21,10 +21,12 @@ export class AnnotationSaveError extends Error {
   }
 }
 
+// With a username, the server takes the edit only while that account is signed in.
 export async function saveAnnotation(
   box: AnnotationBox,
   intent: EditIntent,
   fetcher: Fetcher = fetch,
+  username?: string,
 ): Promise<AnnotationBox> {
   const request = saveRequest(box, intent);
   if (!request) {
@@ -35,6 +37,7 @@ export async function saveAnnotation(
     headers: {
       Accept: "application/json",
       "Content-Type": "application/json",
+      ...(username !== undefined && { "X-ShelfSight-Account": username }),
     },
     body: JSON.stringify(request.body),
   });

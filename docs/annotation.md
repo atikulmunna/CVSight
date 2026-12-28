@@ -474,7 +474,9 @@ cannot later be assigned a review sign-off.
 ## Annotation API
 
 Annotation writes derive their author from the authenticated server session. A client
-cannot select or override the audit actor. Coordinates are pixels in the canonical
+cannot select or override the audit actor. It can name the account it was opened for in
+the `X-ShelfSight-Account` header; any other session then gets a 401, so edits waiting in
+an old tab are not saved under another name. Coordinates are pixels in the canonical
 image coordinate system. Boxes must have positive dimensions and remain inside the
 canonical image bounds.
 
